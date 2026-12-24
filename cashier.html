@@ -3195,7 +3195,13 @@ window.__FIREBASE_CONFIG__ = {
     S.write(db);
     // 2) Firestore مباشرة (الفاتورة + العميل + حركة الائتمان)
     try {
-      S.db.collection('invoices').doc(String(inv.invoice_no)).set(patch, { merge: true }).catch(function () {});
+      if (inv.local_id) {
+        S.db.collection('invoices').where('local_id', '==', String(inv.local_id)).get().then(function (qs) {
+          qs.forEach(function (d) { S.db.collection('invoices').doc(d.id).set(patch, { merge: true }).catch(function () {}); });
+        }).catch(function () { S.db.collection('invoices').doc(String(inv.invoice_no)).set(patch, { merge: true }).catch(function () {}); });
+      } else {
+        S.db.collection('invoices').doc(String(inv.invoice_no)).set(patch, { merge: true }).catch(function () {});
+      }
       S.db.collection('customers').doc(String(cust.customer_id)).set({ balance: cust.balance }, { merge: true }).catch(function () {});
       S.db.collection('credit_tx').doc('CT-' + Date.now()).set({
         tx_id: 'CT-' + Date.now(), customer_id: cust.customer_id, type: 'charge', amount: total,
@@ -3219,16 +3225,20 @@ window.__FIREBASE_CONFIG__ = {
     S.write = function (newDb) {
       var c = creditSel();
       if (!c) return origWrite.apply(this, arguments);
-      var before = {};
-      try { (S.read().invoices || []).forEach(function (i) { before[i.invoice_no] = 1; }); } catch (e) {}
-      var r = origWrite.apply(this, arguments);
+      // الفاتورة الجديدة بتيجي أول عنصر في المصفوفة اللي بتتكتب
+      var inv = null;
       try {
-        var inv = (S.read().invoices || []).filter(function (i) { return !before[i.invoice_no]; })[0];
-        if (inv) {
-          applyCredit(inv, c);
-          notify('اتسجلت آجل على ' + c.name + ' — المستحق ' + money(c.balance));
+        var arr = (newDb && newDb.invoices) || [];
+        var today = new Date().toISOString().slice(0, 10);
+        for (var i = 0; i < arr.length; i++) {
+          if (String(arr[i].created_at || '').slice(0, 10) === today) { inv = arr[i]; break; }
         }
+        if (!inv && arr.length) inv = arr[0];
       } catch (e) {}
+      var r = origWrite.apply(this, arguments);
+      if (!inv) return r;
+      var done = function () { applyCredit(inv, c); };
+      if (r && typeof r.then === 'function') { r.then(done, done); } else { setTimeout(done, 800); }
       return r;
     };
     S.__creditWrapped = true;
