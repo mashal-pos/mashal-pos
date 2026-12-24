@@ -66,6 +66,7 @@
     return Promise.all(jobs.map(function (j) {
       return Promise.resolve(Store.op(j[0], j[1])).catch(function (e) { notify('تعذر حفظ ' + j[0] + ': ' + (e && e.message ? e.message : e)); });
     })).then(function () {
+      if (Store.offline) { __snap = null; return null; }
       return (Store.reload ? Promise.resolve(Store.reload()) : Promise.resolve()).then(function () { __snap = null; });
     });
   };
@@ -289,6 +290,11 @@
     var localId = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     var seq = Number(db.next_inv_seq || 1001);
     var invoice_no = 'F-' + String(seq).padStart(6, '0');
+    /* أوفلاين: نطاق محجوز لكل فرع عشان مفيش تعارض مع أرقام السيرفر */
+    var offlineNow = Store.offline || (window.POSOffline && POSOffline.isOnline && !POSOffline.isOnline());
+    if (offlineNow && window.POSOffline) {
+      invoice_no = POSOffline.nextOfflineInvoiceNo(state.branch);
+    }
     var isFs = Store.backend === 'firestore';
     if (isFs) { invoice_no = 'P-' + localId.slice(-6); }
     else { db.next_inv_seq = seq + 1; }
@@ -380,7 +386,9 @@
     var dc = document.getElementById('deliveryCheck'); if (dc) dc.checked = false;
 
     refreshFromStore();
-    notify(delivery ? ('تم إنشاء طلب التوصيل #' + orderNo + ' وحفظ الفاتورة ' + invoice_no) : ('تم حفظ الفاتورة ' + invoice_no + ' ومزامنتها مع المدير ✓'));
+    notify(delivery
+      ? ('تم إنشاء طلب التوصيل #' + orderNo + ' وحفظ الفاتورة ' + invoice_no + (Store.offline ? ' — محفوظة على الجهاز وهتترفع أول ما النت يرجع' : ''))
+      : ('تم حفظ الفاتورة ' + invoice_no + (Store.offline ? ' — محفوظة على الجهاز وهتترفع أول ما النت يرجع' : ' ومزامنتها مع المدير ✓')));
     if (delivery) { showOrderStatus(orderNo); showReceipt(lastInvoice, orderNo); }
     else { showReceipt(lastInvoice); }
   }

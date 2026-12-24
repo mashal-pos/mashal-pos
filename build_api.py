@@ -32,6 +32,8 @@ def flags_for(dst_html):
 ADAPTER = '<script>\n' + rd('src/api-adapter.js') + '\n</script>\n'
 STORE = '<script>\n' + rd('src/api-store.js') + '\n</script>\n'
 API_LOGIN = '<script>\n' + rd('src/api-login.js') + '\n</script>\n'
+OFFLINE = '<script>\n' + rd('src/offline.js') + '\n</script>\n'
+SWREG = '<script>\n' + rd('src/sw-register.js') + '\n</script>\n'
 API_LOGOUT = '<script>\n' + rd('src/api-logout.js') + '\n</script>\n'
 
 API_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || window.Store)) {"
@@ -84,6 +86,51 @@ def strip_scripts(html, dst_html):
     return html
 
 
+MANIFEST_FOR = {
+    'index.html': ('/manifest.webmanifest', 'صيدليات د. هاني مشعل — المدير', '/'),
+    'cashier.html': ('/cashier.webmanifest', 'صيدليات د. هاني مشعل — الكاشير', '/cashier'),
+    'pharmacist.html': ('/pharmacist.webmanifest', 'صيدليات د. هاني مشعل — الصيدلي', '/pharmacist'),
+}
+
+
+def manifest_link(dst_html):
+    href = MANIFEST_FOR.get(dst_html, (None,))[0]
+    if not href:
+        return ''
+    return ('<link rel="manifest" href="%s" />'
+            '<meta name="theme-color" content="#091326" />'
+            '<meta name="mobile-web-app-capable" content="yes" />'
+            '<meta name="apple-mobile-web-app-capable" content="yes" />'
+            '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />'
+            '<meta name="apple-mobile-web-app-title" content="هاني مشعل" />'
+            '<link rel="apple-touch-icon" href="/icon-192.png" />\n') % href
+
+
+def write_pwa(build_id):
+    import json as _json
+    for dst, (href, name, start) in MANIFEST_FOR.items():
+        short = 'هاني مشعل' if 'cashier' not in href else 'كاشير'
+        man = {
+            'name': name, 'short_name': short, 'start_url': start, 'scope': '/',
+            'display': 'standalone', 'orientation': 'portrait',
+            'background_color': '#091326', 'theme_color': '#091326', 'lang': 'ar', 'dir': 'rtl',
+            'icons': [
+                {'src': '/icon-192.png', 'sizes': '192x192', 'type': 'image/png', 'purpose': 'any maskable'},
+                {'src': '/icon-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any maskable'},
+            ],
+        }
+        with open(os.path.join(OUT, href.lstrip('/')), 'w', encoding='utf-8') as f:
+            _json.dump(man, f, ensure_ascii=False, indent=2)
+    sw = rd('src/sw.js').replace('__BUILD_ID__', build_id)
+    with open(os.path.join(OUT, 'sw.js'), 'w', encoding='utf-8') as f:
+        f.write(sw)
+    for icon in ('icon-192.png', 'icon-512.png'):
+        src = os.path.join(ROOT, 'src', 'pwa', icon)
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(OUT, icon))
+    print('pwa: sw.js + manifests + icons written (build %s)' % build_id)
+
+
 def build(src_html, dst_html):
     html = rd(src_html)
     # الصيدلي: ستور مدمج خاص بيه — استخدم Store الـAPI واخرج
@@ -110,7 +157,8 @@ def build(src_html, dst_html):
         html = html.replace('</head>', '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/cashier-rules.js') + '\n</script>\n</head>', 1)
     # الفلاج لازم يبقى قبل أي سكربت
-    html = html.replace('<head>', '<head>\n' + flags_for(dst_html) + ADAPTER + STORE + API_LOGIN + API_LOGOUT, 1) if '<head>' in html else flags_for(dst_html) + ADAPTER + STORE + API_LOGIN + API_LOGOUT + html
+    head_extra = flags_for(dst_html) + OFFLINE + ADAPTER + STORE + API_LOGIN + API_LOGOUT + SWREG + manifest_link(dst_html)
+    html = html.replace('<head>', '<head>\n' + head_extra, 1) if '<head>' in html else head_extra + html
     # مفيش حقن تاني في نهاية الصفحة — كله في <head>
     with open(os.path.join(OUT, dst_html), 'w', encoding='utf-8') as f:
         f.write(html)
@@ -125,6 +173,9 @@ def main():
         p = os.path.join(ROOT, 'publish', f)
         if os.path.exists(p):
             shutil.copy(p, os.path.join(OUT, f))
+    build_id = os.environ.get('BUILD_ID') or __import__('datetime').datetime.utcnow().strftime('%Y%m%d%H%M%S')
+    write_pwa(build_id)
+
     readme = '''# نسخة API (Cloudflare)
 
 الصفحات دي بتقرأ وتكتب من Worker/D1 بدل Firebase.

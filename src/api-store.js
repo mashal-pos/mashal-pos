@@ -50,8 +50,7 @@
   }
   function notify() { listeners.forEach(function (f) { try { f(assemble()); } catch (e) {} }); }
 
-  function load() {
-    return DA.getAll().then(function (data) {
+  function applyData(data) {
       COLLS.forEach(function (c) {
         if (c === 'meta') {
           var m = {};
@@ -68,36 +67,135 @@
       notify();
       readyResolve(assemble());
       return assemble();
+  }
+
+  function rawSnapshot() {
+    var out = {};
+    COLLS.forEach(function (c) {
+      if (c === 'meta') {
+        out.meta = Object.keys(view.meta || {}).map(function (k) { return { k: k, v: view.meta[k] }; });
+      } else {
+        out[c] = (view[c] || []).slice();
+      }
+    });
+    return out;
+  }
+
+  function saveOfflineCache() {
+    try { if (window.POSOffline && POSOffline.saveCache) POSOffline.saveCache(rawSnapshot()); } catch (e) {}
+  }
+
+  function load() {
+    return DA.getAll().then(function (data) {
+      StoreApi.offline = false;
+      var r = applyData(data);
+      saveOfflineCache();
+      return r;
+    }).catch(function (e) {
+      /* أوفلاين: نشتغل من آخر نسخة محفوظة */
+      var cached = (window.POSOffline && POSOffline.loadCache) ? POSOffline.loadCache() : null;
+      if (cached) {
+        StoreApi.offline = true;
+        var r = applyData(cached);
+        try { notify(); } catch (e2) {}
+        /* استكمال الجلسة أوفلاين: مفيش تسجيل دخول جديد، بنكمّل بالجلسة المحفوظة
+           (الشاشات بتحط onAuth بعد ما الستور بيبدأ، فبنحاول كذا مرة) */
+        try {
+          var me = DA.me();
+          if (me) {
+            var tries = 0;
+            var iv = setInterval(function () {
+              tries++;
+              try {
+                if (typeof StoreApi.onAuth === 'function') { StoreApi.onAuth(me); clearInterval(iv); }
+              } catch (e4) {}
+              if (tries > 20) clearInterval(iv);
+            }, 250);
+          }
+        } catch (e3) {}
+        return r;
+      }
+      throw e;
     });
   }
 
   /* ---------- فرق الكتابة: كل مستند متغير → عملية على السيرفر ---------- */
   function opFor(coll, doc, isDelete) {
-    if (coll === 'items') return DA.op('items.write', { item: doc, delete: !!isDelete });
-    if (coll === 'stock') return DA.op('stock.write', { stock: {
+    var op = function (a, p) { return StoreApi.op(a, p); };
+    if (coll === 'items') return op('items.write', { item: doc, delete: !!isDelete });
+    if (coll === 'stock') return op('stock.write', { stock: {
       id: idOf('stock', doc), item_code: doc.item_code, branch_id: doc.branch_id, batch_no: doc.batch_no,
       set_qty: Number(doc.qty) || 0, shelf: doc.shelf, drawer: doc.drawer, expiry_date: doc.expiry_date
     } });
-    if (coll === 'shifts') return DA.op('shifts.write', { shift: doc.closed_at
+    if (coll === 'shifts') return op('shifts.write', { shift: doc.closed_at
       ? { mode: 'close', shift_id: doc.shift_id, expected_cash: doc.expected_cash, counted_cash: doc.counted_cash, note: doc.handover_note || doc.note || '' }
       : { mode: 'open', opening_cash: doc.opening_cash, shift_id: doc.shift_id, branch_id: doc.branch_id } });
     if (coll === 'notifications') {
       if (!doc.title && !doc.reason) return null;   // إشعار فاضي ما يتبعتش
-      return DA.op('notifications.write', { notification: {
+      return op('notifications.write', { notification: {
         title: doc.title, reason: doc.reason, type: doc.type, user_id: doc.user_id, branch_id: doc.branch_id
       } });
     }
-    if (coll === 'meta') return DA.op('meta.write', { meta: doc });
-    if (coll === 'invoices') return DA.op('invoices.write', { invoice: doc });
-    if (coll === 'orders') return DA.op('orders.write', { order: doc });
-    if (coll === 'returns') return DA.op('returns.write', { ret: doc });
-    if (coll === 'staff') return DA.op('staff.write', { staff: doc });
-    if (coll === 'customers') return DA.op('customers.write', { customer: doc });
+    if (coll === 'meta') return op('meta.write', { meta: doc });
+    if (coll === 'invoices') return op('invoices.write', { invoice: doc });
+    if (coll === 'orders') return op('orders.write', { order: doc });
+    if (coll === 'returns') return op('returns.write', { ret: doc });
+    if (coll === 'staff') return op('staff.write', { staff: doc });
+    if (coll === 'customers') return op('customers.write', { customer: doc });
     /* النواقص بيسجلها السيرفر جوه invoices.write — ممنوع أي كتابة نقص من الشاشة */
     /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
        (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */
     if (coll === 'prescriptions') return null;
     return null;
+  }
+
+  /* ---------- تطبيق عملية محليًا (للأوفلاين وللحفظ الفوري) ---------- */
+  function upsert(coll, row, key) {
+    if (!row) return;
+    var arr = view[coll] = view[coll] || [];
+    var k = String(row[key]);
+    var i = arr.findIndex(function (x) { return String(x[key]) === k; });
+    if (i >= 0) arr[i] = Object.assign({}, arr[i], row);
+    else arr.push(row);
+  }
+
+  function applyLocal(action, payload) {
+    if (!payload) return;
+    try {
+      if (action === 'invoices.write' && payload.invoice) upsert('invoices', payload.invoice, 'invoice_no');
+      else if (action === 'returns.write' && payload.ret) upsert('returns', payload.ret, 'return_no');
+      else if (action === 'orders.write' && payload.order) upsert('orders', payload.order, 'order_no');
+      else if (action === 'items.write' && payload.item) upsert('items', payload.item, 'item_code');
+      else if (action === 'customers.write' && payload.customer) upsert('customers', payload.customer, 'customer_id');
+      else if (action === 'notifications.write' && payload.notification) {
+        var n = payload.notification;
+        view.notifications = view.notifications || [];
+        view.notifications.unshift(Object.assign({ id: 'N-L' + Date.now(), created_at: new Date().toISOString() }, n));
+      } else if (action === 'shifts.write' && payload.shift) {
+        var sh = payload.shift;
+        var arr = view.shifts = view.shifts || [];
+        if (sh.mode === 'open') {
+          if (!arr.filter(function (x) { return String(x.shift_id) === String(sh.shift_id); }).length) {
+            arr.push({ shift_id: sh.shift_id, branch_id: sh.branch_id, opened_at: new Date().toISOString().slice(0, 16).replace('T', ' '), opening_cash: sh.opening_cash || 0, expected_cash: 0 });
+          }
+        } else {
+          var row = arr.filter(function (x) { return String(x.shift_id) === String(sh.shift_id); })[0];
+          if (row) {
+            row.closed_at = new Date().toISOString().slice(0, 16).replace('T', ' ');
+            if (sh.counted_cash != null) row.counted_cash = sh.counted_cash;
+            if (sh.expected_cash != null) row.expected_cash = sh.expected_cash;
+            if (sh.note) row.handover_note = sh.note;
+          }
+        }
+      } else if (action === 'stock.write' && payload.stock) {
+        var st = payload.stock;
+        var sarr = view.stock = view.stock || [];
+        var hit = sarr.filter(function (x) { return String(x.item_code) === String(st.item_code) && Number(x.branch_id) === Number(st.branch_id) && String(x.batch_no || '') === String(st.batch_no || ''); })[0];
+        if (hit && st.set_qty != null) hit.qty = Number(st.set_qty);
+      }
+    } catch (e) {}
+    notify();
+    saveOfflineCache();
   }
 
   function write(newDb) {
@@ -205,7 +303,32 @@
     readyState: function () { return view.items.length >= 0; },
     assignNumbers: function () { return Promise.resolve(); },
     deleteDoc: deleteDoc,
-    op: function (action, payload) { return DA.op(action, payload); },
+    op: function (action, payload, opts) {
+      var O = window.POSOffline;
+      /* أوفلاين: الطابور المحلي */
+      if (StoreApi.offline && O) {
+        O.enqueue(action, payload);
+        applyLocal(action, payload);
+        return Promise.resolve({ ok: true, queued: true });
+      }
+      return DA.op(action, payload).then(function (r) {
+        applyLocal(action, payload);
+        return r;
+      }).catch(function (e) {
+        var status = e && e.status;
+        /* فشل شبكة (مفيش status) → نحول أوفلاين ونكمّل في الطابور */
+        if (!status && O) {
+          StoreApi.offline = true;
+          O.enqueue(action, payload);
+          applyLocal(action, payload);
+          return { ok: true, queued: true, offline: true };
+        }
+        throw e;
+      });
+    },
+    flush: function () { return (window.POSOffline ? POSOffline.flush(StoreApi) : Promise.resolve({ done: 0 })); },
+    offline: false,
+    outbox: function () { return window.POSOffline ? POSOffline.size() : 0; },
     exportBackup: function () { return DA.exportAll(); },
     reload: load,
     signIn: function (email, pass) {

@@ -1,0 +1,26 @@
+{
+  "name": "صيدليات د. هاني مشعل — الصيدلي",
+  "short_name": "هاني مشعل",
+  "start_url": "/pharmacist",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#091326",
+  "theme_color": "#091326",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
