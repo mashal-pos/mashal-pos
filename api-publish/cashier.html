@@ -246,7 +246,7 @@
     if (coll === 'returns') return DA.op('returns.write', { ret: doc });
     if (coll === 'staff') return DA.op('staff.write', { staff: doc });
     if (coll === 'customers') return DA.op('customers.write', { customer: doc });
-    if (coll === 'deficits') return DA.op('deficits.write', { deficit: doc });
+    /* النواقص بيسجلها السيرفر جوه invoices.write — ممنوع أي كتابة نقص من الشاشة */
     /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
        (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */
     if (coll === 'prescriptions') return null;
@@ -4043,18 +4043,6 @@ window.__FIREBASE_CONFIG__ = {
     Store.write(db);
 
     // تسجيل النواقص (بيع بدون رصيد) — للمدير عشان يسوّيها
-    if (shorts.length && isApi()) {
-      shorts.forEach(function (sh1) {
-        try {
-          Promise.resolve(Store.op('deficits.write', {
-            deficit: {
-              item_code: sh1.code, branch_id: state.branch, qty_short: sh1.qty,
-              last_invoice: invoice_no, settled: 0
-            }
-          })).catch(function () {});
-        } catch (e) {}
-      });
-    }
     if (shorts.length && Store.db && window.firebase) {
       shorts.forEach(function (sh1) {
         try {

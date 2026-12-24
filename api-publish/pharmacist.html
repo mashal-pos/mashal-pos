@@ -246,7 +246,7 @@
     if (coll === 'returns') return DA.op('returns.write', { ret: doc });
     if (coll === 'staff') return DA.op('staff.write', { staff: doc });
     if (coll === 'customers') return DA.op('customers.write', { customer: doc });
-    if (coll === 'deficits') return DA.op('deficits.write', { deficit: doc });
+    /* النواقص بيسجلها السيرفر جوه invoices.write — ممنوع أي كتابة نقص من الشاشة */
     /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
        (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */
     if (coll === 'prescriptions') return null;
