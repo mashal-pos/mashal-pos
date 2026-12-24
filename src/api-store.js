@@ -5,8 +5,8 @@
 (function () {
   'use strict';
   if (window.__DATA_MODE__ !== 'api') return;
-  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta'];
-  var view = { items: [], stock: [], invoices: [], orders: [], prescriptions: [], returns: [], deficits: [], notifications: [], shifts: [], staff: [], meta: {} };
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'customers', 'meta'];
+  var view = { items: [], stock: [], invoices: [], orders: [], prescriptions: [], returns: [], deficits: [], notifications: [], shifts: [], staff: [], customers: [], meta: {} };
   var listeners = [], readyResolve, ready = new Promise(function (r) { readyResolve = r; });
   var pending = [];   // عمليات مش مدعومة على السيرفر بعد
 
@@ -52,6 +52,13 @@
           view.meta = m;
         } else {
           view[c] = (data[c] || []).slice();
+          if (c === 'prescriptions') {
+            view[c].forEach(function (r) {
+              if (!r.image && (r.has_image || r.has_image === 1)) {
+                r.image = (window.__API_BASE__ || '') + '/api/rx-image?order_no=' + encodeURIComponent(r.order_no);
+              }
+            });
+          }
         }
       });
       notify();

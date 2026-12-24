@@ -7,7 +7,7 @@
   var BASE = window.__API_BASE__ || '';
   var TOKEN_KEY = 'mashal_api_token';
   var USER_KEY = 'mashal_api_user';
-  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta'];
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'customers', 'meta'];
 
   /* العمليات المدعومة على السيرفر (الـWorker) */
   var CAPS = {
