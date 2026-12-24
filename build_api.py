@@ -97,7 +97,12 @@ def build(src_html, dst_html):
     html = strip_scripts(html, dst_html)
     # سكربتات المدير الجديدة (إخفاء شاشة الصلاحيات + سجل العمليات)
     if dst_html == 'index.html':
-        html = html.replace('</head>', MANAGER_EXTRA + '</head>', 1)
+        # الطلب اليدوي لازم يكون في البناء دايمًا (مش معتمد على حقن build.py)
+        manual = ''
+        if 'POSManualOrder' not in html:
+            manual = '<script>\n' + rd('src/manualorder.js') + '\n</script>\n'
+            print('  injected src/manualorder.js into index.html')
+        html = html.replace('</head>', MANAGER_EXTRA + manual + '</head>', 1)
     if dst_html == 'pharmacist.html':
         html = html.replace('</head>', '<script>\n' + rd('src/pharmacist-rules.js') + '\n</script>\n</head>', 1)
     if dst_html == 'cashier.html':
