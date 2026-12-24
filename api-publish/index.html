@@ -208,7 +208,7 @@
         var body = null;
         try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { raw: txt }; }
         if (!r.ok) {
-          if (r.status === 401 && token()) {
+          if (r.status === 401 && token() && !opts.skipAuthReset) {
             // التوكن باطل: امسحه وروّح لشاشة الدخول بدل ما نعرض أصفار
             setToken(''); setUser(null);
             try { window.__apiAuthLost = true; if (window.Store) window.Store.authLost = true; } catch (e) {}
@@ -246,7 +246,7 @@
   var apiImpl = {
     mode: 'api',
     login: function (username, password) {
-      return req('/api/login', { method: 'POST', body: { username: username, password: password } })
+      return req('/api/login', { method: 'POST', body: { username: username, password: password }, skipAuthReset: true })
         .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
     },
     logout: function () {
@@ -775,6 +775,7 @@
         if (window.Store && Store.signOut) {
           Store.signOut().then(function () {
             try { localStorage.removeItem('mashal_api_token'); } catch (e) {}
+            try { localStorage.setItem('pos_logged_out', '1'); } catch (e) {}
             location.reload();
           });
         }
@@ -1621,6 +1622,177 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
   window.POSBranchCompare = { render: render, read: read };
+})();
+
+</script>
+<script>
+/* =====================================================================
+   طبقة عرض عربية — صفحة المدير (إضافة فقط، مفيش تغيير في تصميم محمد)
+   - أسماء الحقول الخام (branch_id / shift_id / opening_cash ...) → عربي
+   - التواريخ الخام (2026-12-24T09:09:06.297Z) → تاريخ ووقت مقروء
+   - «السبب: null» → السطر يتخفي
+   - كارت الوردية: بيانات الفرع المختار وحالة صحيحة (مفتوحة/مغلقة/مفيش وردية)
+   - بعد الخروج: رسالة «انتهت الجلسة» بدل أصفار
+   ===================================================================== */
+(function () {
+  'use strict';
+
+  var ROLE_AR = { manager: 'مدير', admin: 'مدير', pharmacist: 'صيدلي', cashier: 'كاشير', storekeeper: 'أمين مخزن', accountant: 'محاسب', delegate: 'مندوب' };
+  var FIELDS = [
+    [/shift_id\s*:\s*/g, 'رقم الوردية: '],
+    [/branch_id\s*:\s*/g, 'الفرع: '],
+    [/opening_cash\s*:\s*/g, 'نقدية افتتاحية: '],
+    [/expected_cash\s*:\s*/g, 'المتوقع في الدرج: '],
+    [/counted_cash\s*:\s*/g, 'النقدية المعدودة: '],
+    [/counted_cash/g, 'النقدية المعدودة'],
+    [/difference\s*:\s*/g, 'الفرق: '],
+    [/difference/g, 'الفرق'],
+    [/user_id\s*:\s*/g, 'المستخدم: '],
+    [/shift_id/g, 'رقم الوردية'],
+    [/branch_id/g, 'الفرع']
+  ];
+  var ROLES_RE = /\b(manager|pharmacist|cashier|storekeeper|accountant|delegate|admin)\b/g;
+  var ISO = /(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g;
+
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function localize(m, y, mo, d, hh, mm) {
+    if (hh == null) return d + '/' + mo + '/' + y;
+    var zoned = /Z$/.test(m) || /[+-]\d{2}:?\d{2}$/.test(m);
+    var dt = new Date(zoned ? m : (y + '-' + mo + '-' + d + 'T' + hh + ':' + mm + ':00'));
+    if (isNaN(dt.getTime())) return d + '/' + mo + '/' + y;
+    var h = dt.getHours(), suf = h < 12 ? 'ص' : 'م', h12 = h % 12; if (!h12) h12 = 12;
+    return two(dt.getDate()) + '/' + two(dt.getMonth() + 1) + '/' + dt.getFullYear() + ' — ' + two(h12) + ':' + two(dt.getMinutes()) + ' ' + suf;
+  }
+
+  function skip(tag) {
+    return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION';
+  }
+
+  function translate(root) {
+    if (!root) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        var p = n.parentNode;
+        if (!p || skip((p.nodeName || '').toUpperCase())) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var nodes = [], n;
+    while ((n = walker.nextNode())) nodes.push(n);
+    nodes.forEach(function (t) {
+      var v = t.nodeValue;
+      if (!v || !v.trim()) return;
+      var out = v;
+      FIELDS.forEach(function (p) { out = out.replace(p[0], p[1]); });
+      out = out.replace(ISO, localize);
+      out = out.replace(ROLES_RE, function (k) { return ROLE_AR[k] || k; });
+      /* قيمة فاضية في السيرفر بتطلع null — بنكتب «غير مسجل» بدل ما تبان كأنها خطأ */
+      out = out.replace(/\bnull\b|\bundefined\b/g, 'غير مسجل');
+      if (out !== v) t.nodeValue = out;
+    });
+    [].slice.call(root.querySelectorAll('.row-meta')).forEach(function (el) {
+      if (/^السبب:\s*(—|-|null|undefined)?\s*$/.test((el.textContent || '').trim())) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+      }
+    });
+  }
+
+  /* ---------- كارت الوردية ---------- */
+  function data() { try { return (window.Store && Store.read()) || {}; } catch (e) { return {}; } }
+  function shiftsOf(branch) {
+    return (data().shifts || []).filter(function (s) { return Number(s.branch_id) === Number(branch); });
+  }
+  function setTxt(el, s) { if (el && el.textContent !== s) el.textContent = s; }
+  function setFirstText(el, s) {
+    if (!el) return;
+    var first = el.firstChild;
+    if (first && first.nodeType === 3) { if (first.nodeValue !== s) first.nodeValue = s; }
+    else el.insertBefore(document.createTextNode(s), el.firstChild);
+  }
+  function fixShiftCard() {
+    var box = document.getElementById('shiftContent');
+    if (!box) return;
+    var hero = box.querySelector('.hero-kpi');
+    if (!hero) return;
+    var act = document.querySelector('.seg-btn.active[data-shift-branch]');
+    var br = act ? (Number(act.getAttribute('data-shift-branch')) || 1) : 1;
+    var list = shiftsOf(br);
+    var open = list.filter(function (s) { return !s.closed_at || String(s.closed_at) === 'null'; })[0];
+    var last = list.slice().sort(function (a, b) { return String(b.opened_at || '').localeCompare(String(a.opened_at || '')); })[0];
+    var sh = open || last;
+    var lbls = hero.querySelectorAll('.lbl span');
+    var foots = hero.querySelectorAll('.foot span');
+    var val = hero.querySelector('.val');
+    if (!sh) {
+      setTxt(lbls[0], 'مفيش وردية مسجلة للفرع ده');
+      setTxt(lbls[1], 'الفرع: ' + br);
+      setFirstText(val, '0.00 ');
+      setTxt(foots[0], 'نقدية افتتاحية: 0.00');
+      setTxt(foots[1], '—');
+      return;
+    }
+    setTxt(lbls[0], 'رقم الوردية: ' + (sh.shift_id || '—'));
+    setTxt(lbls[1], 'الفرع: ' + br);
+    setFirstText(val, Number(sh.expected_cash || 0).toFixed(2) + ' ');
+    setTxt(foots[0], 'نقدية افتتاحية: ' + Number(sh.opening_cash || 0).toFixed(2));
+    setTxt(foots[1], (sh.closed_at && String(sh.closed_at) !== 'null') ? 'مغلقة' : 'مفتوحة');
+  }
+
+  /* ---------- الجلسة ---------- */
+  function me() { try { return (window.DA && DA.me) ? DA.me() : null; } catch (e) { return null; } }
+  function sessionNote() {
+    var u = me();
+    if (u) {
+      try { localStorage.removeItem('pos_logged_out'); } catch (e) {}
+      var old = document.getElementById('posSessionNote');
+      if (old) old.remove();
+      return;
+    }
+    var out = false;
+    try { out = localStorage.getItem('pos_logged_out') === '1'; } catch (e) {}
+    if (!out) return;
+    var ls = document.getElementById('loginScreen');
+    if (!ls || document.getElementById('posSessionNote')) return;
+    var note = document.createElement('div');
+    note.id = 'posSessionNote';
+    note.style.cssText = 'margin:12px 18px 0;padding:10px 12px;border-radius:12px;background:#FFF4E5;color:#8A5A00;font-size:12.5px;font-weight:800;text-align:center;';
+    note.textContent = 'انتهت الجلسة — سجّل الدخول من جديد. مفيش بيانات معروضة لحد ما تدخل.';
+    ls.appendChild(note);
+  }
+  function dashKpis() {
+    if (me()) return;
+    ['kpiSalesToday', 'kpiSalesAll', 'kpiInvCount', 'kpiTotalInvs', 'kpiPendingCount', 'kpiExpCount', 'kpiNotifCount'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && /^[\d.,]/.test((el.textContent || '').trim())) el.textContent = '—';
+    });
+  }
+
+  /* ---------- تشغيل ---------- */
+  var busy = false;
+  function run() {
+    if (busy) return;
+    busy = true;
+    try {
+      translate(document.body);
+      fixShiftCard();
+      sessionNote();
+      dashKpis();
+    } catch (e) {}
+    setTimeout(function () { busy = false; }, 30);
+  }
+  window.__posfixRun = run;
+  var timer = null;
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(function () { timer = null; run(); }, 120);
+  }
+  function init() {
+    try { new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    run();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  [400, 1200, 2600, 5000].forEach(function (ms) { setTimeout(run, ms); });
+  if (window.Store && Store.subscribe) Store.subscribe(function () { schedule(); });
 })();
 
 </script>
@@ -4618,9 +4790,14 @@ window.__FIREBASE_CONFIG__ = {
     var s = cashSales(shift);
     return num(shift.opening_cash) + s.cash - s.returns;
   }
-  function render() {
+  var lastState = null;
+  function render(force) {
     var box = $('posShiftBody'); if (!box) return;
     var d = db(), shift = openShift(), html = '';
+    /* إعادة الرسم بس لما حالة الوردية تتغير (عشان ما نمسحش اللي المستخدم بيكتبه) */
+    var st = shift ? ('open:' + shift.shift_id + ':' + (shift.closed_at || '')) : 'none';
+    if (!force && st === lastState) return;
+    lastState = st;
     if (!shift) {
       html += '<div class="row-meta">مفيش وردية مفتوحة للفرع ده. لازم تفتح وردية الأول (من شاشة الوردية).</div>';
     } else {
@@ -4682,11 +4859,15 @@ window.__FIREBASE_CONFIG__ = {
       opened_at: now, opening_cash: counted, expected_cash: counted, counted_cash: 0, difference: 0, handover_from: shift.shift_id
     } : null;
     if (next) d.shifts.push(next);
-    Store.write(d).then(function () {
-      return Store.db.collection('shifts').doc(shift.shift_id).set({
-        closed_at: now, counted_cash: counted, expected_cash: exp, difference: counted - exp, handover_to: to, handover_note: note
-      }, { merge: true });
-    }).then(function () {
+    var closePayload = {
+      closed_at: now, counted_cash: counted, expected_cash: exp, difference: counted - exp, handover_to: to, handover_note: note
+    };
+    var doClose = (window.__DATA_MODE__ === 'api' && Store.op)
+      ? Store.op('shifts.write', { shift: { mode: 'close', shift_id: shift.shift_id, counted_cash: counted, expected_cash: exp, note: note } })
+      : Store.write(d).then(function () {
+          return Store.db.collection('shifts').doc(shift.shift_id).set(closePayload, { merge: true });
+        });
+    doClose.then(function () {
       if (next) return Store.db.collection('shifts').doc(next.shift_id).set(next);
     }).then(function () {
       var dd = db();
@@ -4713,6 +4894,9 @@ window.__FIREBASE_CONFIG__ = {
     render();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  /* البيانات بتيجي من السيرفر بعد أول رسم — لازم الشاشة تتحدث (كانت بتفضل «مفيش وردية») */
+  try { if (window.Store && Store.subscribe) Store.subscribe(function () { if ($('posShiftBody')) render(true); }); } catch (e) {}
+  try { if (window.Store && Store.ready && Store.ready.then) Store.ready.then(function () { if ($('posShiftBody')) render(true); }); } catch (e) {}
   setTimeout(mount, 800); setTimeout(mount, 2500);
   window.POSShift = { mount: mount, render: render, expected: expected, close: closeShift };
 })();
@@ -4729,7 +4913,21 @@ window.__FIREBASE_CONFIG__ = {
   function money(n) { return (Number(n) || 0).toFixed(2); }
   function num(n) { return Number(n) || 0; }
   function db() { try { return Store.read() || {}; } catch (e) { return {}; } }
-  function today() { return new Date().toISOString().slice(0, 10); }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
+  /* تاريخ مقروء بدل 2026-12-24T09:09:06.297Z */
+  function fmtDate(v) {
+    var s0 = String(v || '').trim();
+    if (!s0) return '';
+    var d = /Z$|[+-]\d{2}:?\d{2}$/.test(s0) ? new Date(s0) : new Date(s0.replace(' ', 'T'));
+    if (isNaN(d.getTime())) return s0;
+    var h = d.getHours(), suf = h < 12 ? 'ص' : 'م', h12 = h % 12; if (!h12) h12 = 12;
+    return two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear() + ' — ' + two(h12) + ':' + two(d.getMinutes()) + ' ' + suf;
+  }
+  /* هل الستور جاب بيانات فعلًا؟ (قبل كده الأرقام بتطلع أصفار كأنها تقرير) */
+  function loaded(d) {
+    return !!((d.items || []).length || (d.invoices || []).length || (d.returns || []).length || (d.stock || []).length);
+  }
   function itemName(code) {
     var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
     return it ? it.name_ar : code;
@@ -4810,11 +5008,16 @@ window.__FIREBASE_CONFIG__ = {
 
   function build() {
     var t = type(), d = db(), head = [], rows = [], totals = null;
+    var body = $('posRepBody');
+    if (body && !loaded(d)) {
+      body.innerHTML = '<div class="row-meta">جارٍ تحميل البيانات…</div>';
+      return;
+    }
     if (t === 'sales') {
       var inv = (d.invoices || []).filter(inRange);
       head = ['التاريخ', 'الفاتورة', 'الفرع', 'الكاشير', 'الصافي', 'الخصم', 'الإجمالي', 'الدفع'];
       inv.forEach(function (i) {
-        rows.push([String(i.created_at || ''), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي']);
+        rows.push([fmtDate(i.created_at), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي']);
       });
       var net = inv.reduce(function (a, i) { return a + num(i.total); }, 0);
       var disc = inv.reduce(function (a, i) { return a + num(i.discount); }, 0);
@@ -4845,7 +5048,7 @@ window.__FIREBASE_CONFIG__ = {
     } else if (t === 'returns') {
       var rl = (d.returns || []).filter(inRange);
       head = ['التاريخ', 'المرتجع', 'الفاتورة', 'الفرع', 'القيمة', 'السبب'];
-      rl.forEach(function (r) { rows.push([String(r.created_at || ''), r.return_no, r.invoice_no, r.branch_id, money(r.total), r.reason || '']); });
+      rl.forEach(function (r) { rows.push([fmtDate(r.created_at), r.return_no, r.invoice_no, r.branch_id, money(r.total), r.reason || '']); });
       totals = [['عدد المرتجعات', rl.length], ['إجمالي القيمة', money(rl.reduce(function (a, r) { return a + num(r.total); }, 0))]];
     } else if (t === 'stock') {
       head = ['الصنف', 'الكود', 'الفرع', 'التشغيلة', 'الصلاحية', 'الرصيد', 'التكلفة', 'قيمة الرصيد'];
@@ -4856,7 +5059,7 @@ window.__FIREBASE_CONFIG__ = {
       var val = 0;
       st.sort(function (a, b) { return String(a.item_code).localeCompare(String(b.item_code)); }).forEach(function (s) {
         var v = num(s.qty) * itemCost(s.item_code); val += v;
-        rows.push([itemName(s.item_code), s.item_code, s.branch_id, s.batch_no || '', s.expiry_date || '', money(s.qty), money(itemCost(s.item_code)), money(v)]);
+        rows.push([itemName(s.item_code), s.item_code, s.branch_id, s.batch_no || '', fmtDate(s.expiry_date), money(s.qty), money(itemCost(s.item_code)), money(v)]);
       });
       totals = [['عدد التشغيلات', st.length], ['قيمة المخزون بالتكلفة', money(val)]];
     }
@@ -4924,6 +5127,9 @@ window.__FIREBASE_CONFIG__ = {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
   setTimeout(mount, 800); setTimeout(mount, 2500);
+  /* التقرير لازم يتحدث لما البيانات توصل (كان بيفضل أصفار من أول تحميل) */
+  try { if (window.Store && Store.subscribe) Store.subscribe(function () { if ($('posRepCard')) build(); }); } catch (e) {}
+  try { if (window.Store && Store.ready && Store.ready.then) Store.ready.then(function () { if ($('posRepCard')) build(); }); } catch (e) {}
   window.POSReports = { mount: mount, build: build };
 })();
 

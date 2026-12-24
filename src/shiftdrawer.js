@@ -48,9 +48,14 @@
     var s = cashSales(shift);
     return num(shift.opening_cash) + s.cash - s.returns;
   }
-  function render() {
+  var lastState = null;
+  function render(force) {
     var box = $('posShiftBody'); if (!box) return;
     var d = db(), shift = openShift(), html = '';
+    /* إعادة الرسم بس لما حالة الوردية تتغير (عشان ما نمسحش اللي المستخدم بيكتبه) */
+    var st = shift ? ('open:' + shift.shift_id + ':' + (shift.closed_at || '')) : 'none';
+    if (!force && st === lastState) return;
+    lastState = st;
     if (!shift) {
       html += '<div class="row-meta">مفيش وردية مفتوحة للفرع ده. لازم تفتح وردية الأول (من شاشة الوردية).</div>';
     } else {
@@ -147,6 +152,9 @@
     render();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  /* البيانات بتيجي من السيرفر بعد أول رسم — لازم الشاشة تتحدث (كانت بتفضل «مفيش وردية») */
+  try { if (window.Store && Store.subscribe) Store.subscribe(function () { if ($('posShiftBody')) render(true); }); } catch (e) {}
+  try { if (window.Store && Store.ready && Store.ready.then) Store.ready.then(function () { if ($('posShiftBody')) render(true); }); } catch (e) {}
   setTimeout(mount, 800); setTimeout(mount, 2500);
   window.POSShift = { mount: mount, render: render, expected: expected, close: closeShift };
 })();

@@ -8,7 +8,21 @@
   function money(n) { return (Number(n) || 0).toFixed(2); }
   function num(n) { return Number(n) || 0; }
   function db() { try { return Store.read() || {}; } catch (e) { return {}; } }
-  function today() { return new Date().toISOString().slice(0, 10); }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
+  /* تاريخ مقروء بدل 2026-12-24T09:09:06.297Z */
+  function fmtDate(v) {
+    var s0 = String(v || '').trim();
+    if (!s0) return '';
+    var d = /Z$|[+-]\d{2}:?\d{2}$/.test(s0) ? new Date(s0) : new Date(s0.replace(' ', 'T'));
+    if (isNaN(d.getTime())) return s0;
+    var h = d.getHours(), suf = h < 12 ? 'ص' : 'م', h12 = h % 12; if (!h12) h12 = 12;
+    return two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear() + ' — ' + two(h12) + ':' + two(d.getMinutes()) + ' ' + suf;
+  }
+  /* هل الستور جاب بيانات فعلًا؟ (قبل كده الأرقام بتطلع أصفار كأنها تقرير) */
+  function loaded(d) {
+    return !!((d.items || []).length || (d.invoices || []).length || (d.returns || []).length || (d.stock || []).length);
+  }
   function itemName(code) {
     var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
     return it ? it.name_ar : code;
@@ -89,11 +103,16 @@
 
   function build() {
     var t = type(), d = db(), head = [], rows = [], totals = null;
+    var body = $('posRepBody');
+    if (body && !loaded(d)) {
+      body.innerHTML = '<div class="row-meta">جارٍ تحميل البيانات…</div>';
+      return;
+    }
     if (t === 'sales') {
       var inv = (d.invoices || []).filter(inRange);
       head = ['التاريخ', 'الفاتورة', 'الفرع', 'الكاشير', 'الصافي', 'الخصم', 'الإجمالي', 'الدفع'];
       inv.forEach(function (i) {
-        rows.push([String(i.created_at || ''), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي']);
+        rows.push([fmtDate(i.created_at), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي']);
       });
       var net = inv.reduce(function (a, i) { return a + num(i.total); }, 0);
       var disc = inv.reduce(function (a, i) { return a + num(i.discount); }, 0);
@@ -124,7 +143,7 @@
     } else if (t === 'returns') {
       var rl = (d.returns || []).filter(inRange);
       head = ['التاريخ', 'المرتجع', 'الفاتورة', 'الفرع', 'القيمة', 'السبب'];
-      rl.forEach(function (r) { rows.push([String(r.created_at || ''), r.return_no, r.invoice_no, r.branch_id, money(r.total), r.reason || '']); });
+      rl.forEach(function (r) { rows.push([fmtDate(r.created_at), r.return_no, r.invoice_no, r.branch_id, money(r.total), r.reason || '']); });
       totals = [['عدد المرتجعات', rl.length], ['إجمالي القيمة', money(rl.reduce(function (a, r) { return a + num(r.total); }, 0))]];
     } else if (t === 'stock') {
       head = ['الصنف', 'الكود', 'الفرع', 'التشغيلة', 'الصلاحية', 'الرصيد', 'التكلفة', 'قيمة الرصيد'];
@@ -135,7 +154,7 @@
       var val = 0;
       st.sort(function (a, b) { return String(a.item_code).localeCompare(String(b.item_code)); }).forEach(function (s) {
         var v = num(s.qty) * itemCost(s.item_code); val += v;
-        rows.push([itemName(s.item_code), s.item_code, s.branch_id, s.batch_no || '', s.expiry_date || '', money(s.qty), money(itemCost(s.item_code)), money(v)]);
+        rows.push([itemName(s.item_code), s.item_code, s.branch_id, s.batch_no || '', fmtDate(s.expiry_date), money(s.qty), money(itemCost(s.item_code)), money(v)]);
       });
       totals = [['عدد التشغيلات', st.length], ['قيمة المخزون بالتكلفة', money(val)]];
     }
@@ -203,5 +222,8 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
   setTimeout(mount, 800); setTimeout(mount, 2500);
+  /* التقرير لازم يتحدث لما البيانات توصل (كان بيفضل أصفار من أول تحميل) */
+  try { if (window.Store && Store.subscribe) Store.subscribe(function () { if ($('posRepCard')) build(); }); } catch (e) {}
+  try { if (window.Store && Store.ready && Store.ready.then) Store.ready.then(function () { if ($('posRepCard')) build(); }); } catch (e) {}
   window.POSReports = { mount: mount, build: build };
 })();

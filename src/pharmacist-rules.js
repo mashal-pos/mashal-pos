@@ -26,6 +26,29 @@
     } catch (e) {}
   }
 
+  /* رسالة خطأ الدخول: السيرفر بيرجّع رسالة عربية واضحة — نوصلها للمستخدم
+     بدل «تعذر الدخول: » فاضية (بنلف الخطأ في shape اللي الشاشة بتقراه) */
+  function wrapSignIn() {
+    try {
+      if (!window.Store || !Store.signIn || Store.signIn.__posWrapped) return;
+      var orig = Store.signIn;
+      var wrapped = function (u, p) {
+        return orig.call(Store, u, p).catch(function (e) {
+          if (e && !e.code && e.message) {
+            var msg = String(e.message);
+            if (/failed to fetch|networkerror|load failed/i.test(msg)) msg = 'لا يوجد اتصال بالإنترنت — اتأكد من الشبكة وجرّب تاني';
+            var err = new Error(msg); err.code = msg; throw err;
+          }
+          throw e;
+        });
+      };
+      wrapped.__posWrapped = true;
+      Store.signIn = wrapped;
+    } catch (e) {}
+  }
+  wrapSignIn();
+  setTimeout(wrapSignIn, 600);
+
   css();
   strip();
   var obs = new MutationObserver(function () { strip(); });

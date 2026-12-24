@@ -397,9 +397,10 @@
     var b = current();
     if (!b.items.length) { notify('لا توجد أصناف لحفظ الفاتورة'); return; }
     var db = getDB();
-    if (!db.shifts || !db.shifts.length) { notify('لا توجد وردية مفتوحة في عقد البيانات'); return; }
-    var sh = db.shifts.find(function (s) { return Number(s.branch_id) === Number(state.branch); });
-    if (sh && sh.closed_at) { notify('الوردية مغلقة — افتح وردية جديدة أولاً'); return; }
+    var openShift = (db.shifts || []).filter(function (s) {
+      return Number(s.branch_id) === Number(state.branch) && (!s.closed_at || String(s.closed_at) === 'null');
+    })[0];
+    if (!openShift) { notify('مفيش وردية مفتوحة للفرع ده — افتح وردية الأول'); return; }
     if (deliveryRequested()) {
       var c = current().customer || {};
       if (!c.phone || !c.address) { askDeliveryInfo(function () { doSave(true); }); return; }
@@ -682,9 +683,18 @@
     if (!overlayEl) return;
     overlayEl.classList.toggle('show', authOn ? (!authSigned || mgrLocked) : mgrLocked);
   }
+  function authStyle() {
+    if (document.getElementById('posAuthStyle')) return;
+    var st = document.createElement('style');
+    st.id = 'posAuthStyle';
+    /* شاشة الدخول معتمة تمامًا: مفيش أصناف ولا أسعار ولا وردية تبان قبل الدخول */
+    st.textContent = '.lock-overlay{background:#091326 !important;}';
+    document.head.appendChild(st);
+  }
   function buildLoginUI() {
     if (!overlayEl || overlayEl.dataset.auth === '1') return;
     overlayEl.dataset.auth = '1';
+    authStyle();
     overlayEl.innerHTML =
       '<div style="font-size:48px;">🔒</div>' +
       '<h2>تسجيل الدخول — صيدليات د. هاني مشعل</h2>' +
@@ -695,13 +705,21 @@
     document.getElementById('authBtn').onclick = tryLogin;
     document.getElementById('authPass').addEventListener('keydown', function (e) { if (e.key === 'Enter') tryLogin(); });
   }
-  function authError(code) {
+  function authError(e) {
+    var code = (e && e.code) || '';
+    var msg = String((e && e.message) || '').trim();
     if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/invalid-login-credentials') return 'كلمة السر غير صحيحة';
     if (code === 'auth/user-not-found') return 'الإيميل غير موجود';
     if (code === 'auth/invalid-email') return 'الإيميل غير صحيح';
     if (code === 'auth/network-request-failed') return 'لا يوجد اتصال بالإنترنت';
     if (code === 'auth/too-many-requests') return 'محاولات كثيرة — جرّب بعد شوية';
-    return 'تعذر الدخول: ' + (code || 'خطأ غير معروف');
+    /* وضع API: السيرفر بيرجّع رسالة عربية واضحة (بيانات الدخول غلط / الحساب مقفول ...) */
+    if (!code) {
+      if (!msg || /failed to fetch|networkerror|load failed/i.test(msg)) return 'لا يوجد اتصال بالإنترنت — اتأكد من الشبكة وجرّب تاني';
+      if (/^HTTP \d+$/.test(msg)) return 'تعذر الدخول: السيرفر مردّش — جرّب تاني';
+      return 'تعذر الدخول: ' + msg;
+    }
+    return 'تعذر الدخول: ' + code;
   }
   function tryLogin() {
     var inp = document.getElementById('authPass');
@@ -715,7 +733,7 @@
       inp.value = '';
     }).catch(function (e) {
       err.style.color = '#FFB4B4';
-      err.textContent = authError(e && e.code);
+      err.textContent = authError(e);
     });
   }
   if (authOn) {

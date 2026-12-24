@@ -36,7 +36,7 @@
         var body = null;
         try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { raw: txt }; }
         if (!r.ok) {
-          if (r.status === 401 && token()) {
+          if (r.status === 401 && token() && !opts.skipAuthReset) {
             // التوكن باطل: امسحه وروّح لشاشة الدخول بدل ما نعرض أصفار
             setToken(''); setUser(null);
             try { window.__apiAuthLost = true; if (window.Store) window.Store.authLost = true; } catch (e) {}
@@ -74,7 +74,7 @@
   var apiImpl = {
     mode: 'api',
     login: function (username, password) {
-      return req('/api/login', { method: 'POST', body: { username: username, password: password } })
+      return req('/api/login', { method: 'POST', body: { username: username, password: password }, skipAuthReset: true })
         .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
     },
     logout: function () {

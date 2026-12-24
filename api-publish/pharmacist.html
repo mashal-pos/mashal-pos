@@ -208,7 +208,7 @@
         var body = null;
         try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { raw: txt }; }
         if (!r.ok) {
-          if (r.status === 401 && token()) {
+          if (r.status === 401 && token() && !opts.skipAuthReset) {
             // التوكن باطل: امسحه وروّح لشاشة الدخول بدل ما نعرض أصفار
             setToken(''); setUser(null);
             try { window.__apiAuthLost = true; if (window.Store) window.Store.authLost = true; } catch (e) {}
@@ -246,7 +246,7 @@
   var apiImpl = {
     mode: 'api',
     login: function (username, password) {
-      return req('/api/login', { method: 'POST', body: { username: username, password: password } })
+      return req('/api/login', { method: 'POST', body: { username: username, password: password }, skipAuthReset: true })
         .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
     },
     logout: function () {
@@ -775,6 +775,7 @@
         if (window.Store && Store.signOut) {
           Store.signOut().then(function () {
             try { localStorage.removeItem('mashal_api_token'); } catch (e) {}
+            try { localStorage.setItem('pos_logged_out', '1'); } catch (e) {}
             location.reload();
           });
         }
@@ -960,6 +961,29 @@ body{background:#EDE7DC;display:block}
       var box = document.getElementById('rxBox'); if (box) box.style.display = 'none';
     } catch (e) {}
   }
+
+  /* رسالة خطأ الدخول: السيرفر بيرجّع رسالة عربية واضحة — نوصلها للمستخدم
+     بدل «تعذر الدخول: » فاضية (بنلف الخطأ في shape اللي الشاشة بتقراه) */
+  function wrapSignIn() {
+    try {
+      if (!window.Store || !Store.signIn || Store.signIn.__posWrapped) return;
+      var orig = Store.signIn;
+      var wrapped = function (u, p) {
+        return orig.call(Store, u, p).catch(function (e) {
+          if (e && !e.code && e.message) {
+            var msg = String(e.message);
+            if (/failed to fetch|networkerror|load failed/i.test(msg)) msg = 'لا يوجد اتصال بالإنترنت — اتأكد من الشبكة وجرّب تاني';
+            var err = new Error(msg); err.code = msg; throw err;
+          }
+          throw e;
+        });
+      };
+      wrapped.__posWrapped = true;
+      Store.signIn = wrapped;
+    } catch (e) {}
+  }
+  wrapSignIn();
+  setTimeout(wrapSignIn, 600);
 
   css();
   strip();

@@ -8,6 +8,7 @@ PAIRS = [
     ('publish/index.html', 'moSave', 'src/manualorder.js'),
     ('publish/index.html', 'posDeficitCard', 'src/deficits.js'),
     ('publish/index.html', 'posBackupCard', 'src/backup.js'),
+    ('publish/index.html', 'posShiftBody', 'src/shiftdrawer.js'),
 ]
 
 def swap(path, sig, src):

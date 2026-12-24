@@ -12,6 +12,7 @@
         if (window.Store && Store.signOut) {
           Store.signOut().then(function () {
             try { localStorage.removeItem('mashal_api_token'); } catch (e) {}
+            try { localStorage.setItem('pos_logged_out', '1'); } catch (e) {}
             location.reload();
           });
         }
