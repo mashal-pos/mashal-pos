@@ -79,7 +79,8 @@
     logout: function () { setToken(''); setUser(null); return Promise.resolve(); },
     me: function () { return user(); },
     getAll: function () {
-      return req('/api/sync').then(function (data) {
+      return req('/api/sync').then(function (resp) {
+        var data = (resp && resp.data) ? resp.data : resp;   // الـWorker بيرجع {user, data:{...}}
         var out = {};
         COLLS.forEach(function (c) {
           var rows = data[c] || [];
@@ -284,7 +285,7 @@
     reload: load,
     signIn: function (email, pass) {
       var u = (window.__apiUserName && window.__apiUserName()) || window.__API_USER__ || email || '';
-      return DA.login(u, pass);
+      return DA.login(u, pass).then(function (r) { return load().then(function () { return r; }); });
     },
     signOut: function () { return DA.logout(); },
     pending: function () { return pending.slice(); },

@@ -74,7 +74,8 @@
     logout: function () { setToken(''); setUser(null); return Promise.resolve(); },
     me: function () { return user(); },
     getAll: function () {
-      return req('/api/sync').then(function (data) {
+      return req('/api/sync').then(function (resp) {
+        var data = (resp && resp.data) ? resp.data : resp;   // الـWorker بيرجع {user, data:{...}}
         var out = {};
         COLLS.forEach(function (c) {
           var rows = data[c] || [];

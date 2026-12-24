@@ -153,7 +153,7 @@
     reload: load,
     signIn: function (email, pass) {
       var u = (window.__apiUserName && window.__apiUserName()) || window.__API_USER__ || email || '';
-      return DA.login(u, pass);
+      return DA.login(u, pass).then(function (r) { return load().then(function () { return r; }); });
     },
     signOut: function () { return DA.logout(); },
     pending: function () { return pending.slice(); },
