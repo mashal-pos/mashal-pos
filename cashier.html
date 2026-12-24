@@ -3729,6 +3729,24 @@ window.__FIREBASE_CONFIG__ = {
     _hisHandleAction(act);
   };
 
+  /* ---------- الإدخال اليدوي/قارئ USB: باركود → كود الصنف ---------- */
+  document.addEventListener('keydown', function (ev) {
+    var t = ev.target;
+    if (!t || t.id !== 'scanInput' || ev.key !== 'Enter') return;
+    var q = String(t.value || '').trim();
+    if (!q) return;
+    var d = getDB();
+    var byBar = (d.items || []).filter(function (i) { return String(i.barcode) === q; })[0];
+    var byCode = (d.items || []).filter(function (i) { return String(i.item_code) === q; })[0];
+    if (byBar && byBar.hidden === true) { ev.stopImmediatePropagation(); t.value = ''; notify('الصنف ' + (byBar.name_ar || byBar.item_code) + ' مخفي من البيع'); return; }
+    var target = byBar || byCode;
+    if (!target) return;                      // خليه يدور بالاسم زي الأصل
+    if (String(target.item_code) === q) return; // كود الصنف أصلاً — الأصل بيتعامل معاه
+    ev.stopImmediatePropagation();
+    t.value = String(target.item_code);
+    t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+  }, true);
+
   /* ---------- زرار مسح الباركود بالكاميرا ---------- */
   function ensureScanBtn() {
     var inp = document.getElementById('scanInput');
