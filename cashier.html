@@ -3176,6 +3176,8 @@ window.__FIREBASE_CONFIG__ = {
   function applyCredit(inv, cust) {
     var S = store();
     if (!S || !inv) return;
+    S.__creditBusy = true;
+    if ($('posCreditCust')) { $('posCreditCust').value = ''; updateHint(); }
     var total = num(inv.total);
     var patch = { payment_method: 'credit', credit_customer_id: cust.customer_id, credit_customer_name: cust.name };
     // 1) الفاتورة في الذاكرة
@@ -3208,8 +3210,8 @@ window.__FIREBASE_CONFIG__ = {
         invoice_no: inv.invoice_no, branch_id: inv.branch_id || 1, at: stamp(), user_id: inv.user_id || ''
       }).catch(function () {});
     } catch (e) {}
+    S.__creditBusy = false;
     loadCustomers();
-    if ($('posCreditCust')) { $('posCreditCust').value = ''; updateHint(); }
   }
 
   function creditSel() {
@@ -3223,6 +3225,7 @@ window.__FIREBASE_CONFIG__ = {
     if (!S || !S.write || S.__creditWrapped) return;
     var origWrite = S.write;
     S.write = function (newDb) {
+      if (S.__creditBusy) return origWrite.apply(this, arguments);
       var c = creditSel();
       if (!c) return origWrite.apply(this, arguments);
       // الفاتورة الجديدة بتيجي أول عنصر في المصفوفة اللي بتتكتب
