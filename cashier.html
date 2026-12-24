@@ -3775,6 +3775,41 @@ window.__FIREBASE_CONFIG__ = {
     t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
   }, true);
 
+  /* ---------- إظهار سعر الشريط في صف الفاتورة ---------- */
+  function repaintRow(sel) {
+    try {
+      var tr = sel.closest('tr'); if (!tr) return;
+      var nameEl = tr.querySelector('.item-ar'); if (!nameEl) return;
+      var nm = (nameEl.textContent || '').trim();
+      var d = CATALOG.filter(function (x) { return x.ar === nm; })[0];
+      if (!d) return;
+      var up = unitPrice(d, sel.value);
+      var cells = tr.querySelectorAll('td');
+      if (cells.length >= 7) {
+        var qtyEl = tr.querySelector('.qty-val');
+        var q = qtyEl ? Number(qtyEl.textContent) || 0 : 0;
+        cells[5].textContent = (up * q).toFixed(2);
+        cells[6].textContent = (up * q).toFixed(2);
+      }
+      var sum = 0;
+      [].slice.call(document.querySelectorAll('tbody tr')).forEach(function (r) {
+        var s2 = r.querySelector('.unit-select');
+        var n2 = r.querySelector('.item-ar');
+        var q2 = r.querySelector('.qty-val');
+        if (!s2 || !n2 || !q2) return;
+        var dd = CATALOG.filter(function (x) { return x.ar === (n2.textContent || '').trim(); })[0];
+        if (dd) sum += unitPrice(dd, s2.value) * (Number(q2.textContent) || 0);
+      });
+      var after = document.getElementById('sumAfter');
+      if (after) after.textContent = sum.toFixed(2);
+    } catch (e) {}
+  }
+  document.addEventListener('change', function (ev) {
+    var sel = ev.target;
+    if (!sel || !sel.classList || !sel.classList.contains('unit-select')) return;
+    setTimeout(function () { repaintRow(sel); }, 80);
+  }, true);
+
   /* ---------- اختصارات الكاشير ---------- */
   document.addEventListener('keydown', function (ev) {
     var tag = (ev.target && ev.target.tagName) || '';
