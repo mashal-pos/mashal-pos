@@ -208,9 +208,13 @@
       var up = unitPrice(d, it.unit);
       var strips = Number(d.strips) || 0;
       var boxQty = (it.unit === 'شريط' && strips > 0) ? +(it.qty / strips).toFixed(4) : it.qty;
+      /* تكلفة الوحدة وقت البيع — بتتحفظ مع الفاتورة عشان تقرير الأرباح يفضل صح
+         حتى لو سعر الشراء اتغير بعد كده */
+      var uc = Number(d.cost) || 0;
+      if (it.unit === 'شريط' && strips > 0) uc = uc / strips;
       out.push({
         item_code: d.code, name: d.ar, unit: it.unit, qty: it.qty, box_qty: boxQty, strips: strips,
-        unit_price: +up.toFixed(2), line_total: +(up * it.qty).toFixed(2)
+        unit_price: +up.toFixed(2), unit_cost: +Number(uc).toFixed(2), line_total: +(up * it.qty).toFixed(2)
       });
     });
     return out;
