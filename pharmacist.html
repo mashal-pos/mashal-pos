@@ -511,6 +511,9 @@ window.__FIREBASE_CONFIG__ = {
     if ($('btnReject')) $('btnReject').onclick = reject;
   }
 
+  function stockDocId(r) {
+    return r.id || (String(r.item_code) + '__' + Number(r.branch_id) + '__' + String(r.batch_no || ''));
+  }
   function freeQty(code) {
     return (db().stock || []).filter(function (s) { return String(s.item_code) === String(code) && Number(s.branch_id) === 1; })
       .reduce(function (t, s) { return t + Math.max(0, Number(s.qty || 0) - Number(s.reserved || 0)); }, 0);
@@ -539,14 +542,14 @@ window.__FIREBASE_CONFIG__ = {
         var free = Number(r.qty || 0) - Number(r.reserved || 0);
         var take = Math.min(free, left);
         if (take > 0) {
-          jobs.push({ id: r.id || r.doc_id || (String(r.item_code) + '_' + r.branch_id + '_' + (r.batch_no || '')), reserved: Number(r.reserved || 0) + take });
+          jobs.push({ id: stockDocId(r), reserved: Number(r.reserved || 0) + take });
           r.reserved = Number(r.reserved || 0) + take;
           left = +(left - take).toFixed(4);
         }
       });
     });
     return Promise.all(jobs.map(function (j) {
-      return Store.db.collection('stock').doc(j.id).update({ reserved: j.reserved }).catch(function () { return null; });
+      return Store.db.collection('stock').doc(j.id).update({ reserved: j.reserved });
     }));
   }
 
