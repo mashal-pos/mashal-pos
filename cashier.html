@@ -2539,6 +2539,8 @@ window.__FIREBASE_CONFIG__ = {
     var c = document.getElementById(containerId);
     if (!c) return [];
     return [].slice.call(c.children).map(function (row) {
+      var sp = [].slice.call(row.querySelectorAll('span')).map(function (e) { return (e.innerText || '').trim(); }).filter(Boolean);
+      if (sp.length >= 2) return sp;
       return (row.innerText || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
     }).filter(function (r) { return r.length; });
   }
