@@ -77,7 +77,12 @@
       return req('/api/login', { method: 'POST', body: { username: username, password: password } })
         .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
     },
-    logout: function () { setToken(''); setUser(null); return Promise.resolve(); },
+    logout: function () {
+      var hadToken = !!token();
+      // إبلاغ السيرفر الأول (لو مدعوم)، وبعدين مسح التوكن محليًا في كل الحالات
+      var call = hadToken ? req('/api/logout', { method: 'POST', body: {} }).catch(function () { return null; }) : Promise.resolve(null);
+      return call.then(function () { setToken(''); setUser(null); return { ok: true }; });
+    },
     me: function () { return user(); },
     getAll: function () {
       return req('/api/sync').then(function (resp) {

@@ -82,7 +82,12 @@
       return req('/api/login', { method: 'POST', body: { username: username, password: password } })
         .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
     },
-    logout: function () { setToken(''); setUser(null); return Promise.resolve(); },
+    logout: function () {
+      var hadToken = !!token();
+      // إبلاغ السيرفر الأول (لو مدعوم)، وبعدين مسح التوكن محليًا في كل الحالات
+      var call = hadToken ? req('/api/logout', { method: 'POST', body: {} }).catch(function () { return null; }) : Promise.resolve(null);
+      return call.then(function () { setToken(''); setUser(null); return { ok: true }; });
+    },
     me: function () { return user(); },
     getAll: function () {
       return req('/api/sync').then(function (resp) {
@@ -422,6 +427,33 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
   setTimeout(mount, 500); setTimeout(mount, 1500); setTimeout(mount, 3000);
+})();
+
+</script>
+<script>
+/* =====================================================================
+   وضع API: زر الخروج (⇄) لازم يلغي الجلسة على السيرفر ويمسح التوكن
+   ===================================================================== */
+(function () {
+  'use strict';
+  if (window.__DATA_MODE__ !== 'api') return;
+  function wire() {
+    var btn = document.getElementById('btnLogout');
+    if (!btn || btn.__apiLogout) return;
+    btn.addEventListener('click', function () {
+      try {
+        if (window.Store && Store.signOut) {
+          Store.signOut().then(function () {
+            try { localStorage.removeItem('mashal_api_token'); } catch (e) {}
+            location.reload();
+          });
+        }
+      } catch (e) { try { location.reload(); } catch (e2) {} }
+    }, true);
+    btn.__apiLogout = true;
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+  setTimeout(wire, 800); setTimeout(wire, 2500);
 })();
 
 </script>
