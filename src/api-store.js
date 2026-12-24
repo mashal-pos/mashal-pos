@@ -63,6 +63,17 @@
   /* ---------- فرق الكتابة: كل مستند متغير → عملية على السيرفر ---------- */
   function opFor(coll, doc, isDelete) {
     if (coll === 'items') return DA.op('items.write', { item: doc, delete: !!isDelete });
+    if (coll === 'stock') return DA.op('stock.write', { stock: {
+      id: idOf('stock', doc), item_code: doc.item_code, branch_id: doc.branch_id, batch_no: doc.batch_no,
+      set_qty: Number(doc.qty) || 0, shelf: doc.shelf, drawer: doc.drawer, expiry_date: doc.expiry_date
+    } });
+    if (coll === 'shifts') return DA.op('shifts.write', doc.closed_at
+      ? { mode: 'close', shift_id: doc.shift_id, expected_cash: doc.expected_cash, counted_cash: doc.counted_cash, note: doc.handover_note || doc.note || '' }
+      : { mode: 'open', opening_cash: doc.opening_cash, shift_id: doc.shift_id, branch_id: doc.branch_id });
+    if (coll === 'notifications') return DA.op('notifications.write', { notification: {
+      title: doc.title, reason: doc.reason, type: doc.type, user_id: doc.user_id, branch_id: doc.branch_id
+    } });
+    if (coll === 'meta') return DA.op('meta.write', { meta: doc });
     if (coll === 'invoices') return DA.op('invoices.write', { invoice: doc });
     if (coll === 'orders') return DA.op('orders.write', { order: doc });
     if (coll === 'returns') return DA.op('returns.write', { ret: doc });

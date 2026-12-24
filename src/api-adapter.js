@@ -15,7 +15,7 @@
     'invoices.write': true, 'invoices.delete': true,
     'orders.write': true, 'returns.write': true,
     'staff.write': true, 'deficits.settle': true,
-    'stock.write': false, 'notifications.write': false, 'shifts.write': false, 'meta.write': false
+    'stock.write': true, 'notifications.write': true, 'shifts.write': true, 'meta.write': true
   };
 
   function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
