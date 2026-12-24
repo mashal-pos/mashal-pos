@@ -502,6 +502,7 @@ window.__FIREBASE_CONFIG__ = {
       '<div class="kv"><span>الإجمالي</span><b>' + money(o.total) + '</b></div>' +
       (o.rx_image ? '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:14px 0 6px">صورة الوصفة</div><img class="rx" src="' + o.rx_image + '" />'
         : (o.has_rx ? '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:14px 0 6px">صورة الوصفة</div><div id="rxBox"><button class="btn" id="btnRx">📄 عرض صورة الوصفة</button></div>' : '')) +
+      (Number(o.status) === 2 ? '<input class="fld" id="cancelWhy" placeholder="سبب الإلغاء (مطلوب)" /><button class="btn ghost" id="btnCancelOrder" style="margin-top:8px">إلغاء الطلب وإرجاع الحجز</button>' : '') +
       (Number(o.status) === 1 ?
         '<div class="row2" style="margin-top:14px">' +
         '<button class="btn" id="btnAccept">قبول وتجهيز (يحجز الرصيد)</button>' +
@@ -516,6 +517,16 @@ window.__FIREBASE_CONFIG__ = {
     if ($('btnAccept')) $('btnAccept').onclick = accept;
     if ($('btnReject')) $('btnReject').onclick = reject;
     if ($('btnSuggest')) $('btnSuggest').onclick = function () { suggest(o); };
+    if ($('btnCancelOrder')) $('btnCancelOrder').onclick = function () {
+      var why2 = ($('cancelWhy').value || '').trim();
+      if (!why2) { alert('اكتب سبب الإلغاء الأول'); return; }
+      $('btnCancelOrder').disabled = true;
+      releaseStock(o).then(function () {
+        return updateOrder(o.order_no, { status: 6, cancel_reason: why2, updated_at: new Date().toISOString(), stock_state: 'released' });
+      }).then(function () { return notify('طلب #' + o.order_no + ' اتلغى', 'الحجز اترجع للمخزون — ' + why2, o.order_no); })
+        .then(function () { selected = null; renderList(); renderPane(); })
+        .catch(function (e) { alert('تعذر الإلغاء: ' + ((e && e.code) || 'خطأ')); });
+    };
     if ($('btnRx')) $('btnRx').onclick = function () {
       var box = $('rxBox');
       box.innerHTML = '<div class="note">بجيب الوصفة…</div>';
@@ -560,6 +571,29 @@ window.__FIREBASE_CONFIG__ = {
           jobs.push({ id: stockDocId(r), reserved: Number(r.reserved || 0) + take });
           r.reserved = Number(r.reserved || 0) + take;
           left = +(left - take).toFixed(4);
+        }
+      });
+    });
+    return Promise.all(jobs.map(function (j) {
+      return Store.db.collection('stock').doc(j.id).update({ reserved: j.reserved });
+    }));
+  }
+
+  function releaseStock(order) {
+    var stock = (db().stock || []).slice();
+    var jobs = [];
+    (order.lines || []).forEach(function (l) {
+      var left = Number(l.qty) || 0;
+      var rows = stock.filter(function (s) { return String(s.item_code) === String(l.item_code) && Number(s.branch_id) === 1; })
+        .sort(function (a, b) { return String(a.expiry_date || '').localeCompare(String(b.expiry_date || '')); });
+      rows.forEach(function (r) {
+        if (left <= 0) return;
+        var held = Number(r.reserved || 0);
+        var give = Math.min(held, left);
+        if (give > 0) {
+          jobs.push({ id: stockDocId(r), reserved: held - give });
+          r.reserved = held - give;
+          left = +(left - give).toFixed(4);
         }
       });
     });
@@ -622,7 +656,8 @@ window.__FIREBASE_CONFIG__ = {
     var why = ($('rejectWhy').value || '').trim();
     if (!why) { alert('اكتب سبب الرفض الأول'); return; }
     $('btnReject').disabled = true;
-    updateOrder(o.order_no, { status: 6, cancel_reason: why, updated_at: new Date().toISOString() })
+    var pre = (o.stock_state === 'reserved') ? releaseStock(o) : Promise.resolve();
+    pre.then(function () { return updateOrder(o.order_no, { status: 6, cancel_reason: why, updated_at: new Date().toISOString(), stock_state: 'released' }); })
       .then(function () { return notify('طلب #' + o.order_no + ' مرفوض', why, o.order_no); })
       .then(function () { selected = null; renderList(); renderPane(); })
       .catch(function (e) { alert('تعذر الرفض: ' + ((e && e.code) || 'خطأ')); });
