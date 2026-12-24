@@ -38,7 +38,13 @@
       shifts: view.shifts.slice(),
       staff: view.staff.slice(),
       meta: view.meta || {},
-      customers: (view.customers || []).slice()
+      customers: (view.customers || []).slice(),
+      // توافق مع الشاشات اللي بتقرأ الحقول مسطحة (الصيدلي/الكاشير)
+      users: (view.staff || []).slice(),
+      locked: (view.meta && view.meta.locked) || { 1: false, 2: false },
+      next_inv_seq: Number((view.meta && view.meta.next_inv_seq) || 1001),
+      next_order_seq: Number((view.meta && view.meta.next_order_seq) || 1047),
+      allow_negative: !(view.meta && String(view.meta.allow_negative) === '0')
     };
   }
   function notify() { listeners.forEach(function (f) { try { f(assemble()); } catch (e) {} }); }
@@ -169,6 +175,7 @@
               var p = opFor(coll, row || patch, false);
               return p || Promise.resolve({ ok: true, local: true });
             },
+            update: function (patch) { return this.set(patch, { merge: true }); },
             delete: function () { return deleteDoc(coll, id); },
             get: function () { var r = (view[coll] || []).filter(function (o) { return idOf(coll, o) === String(id); })[0]; return Promise.resolve({ exists: !!r, data: function () { return r; } }); }
           };
