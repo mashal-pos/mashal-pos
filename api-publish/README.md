@@ -2,7 +2,7 @@
 
 الصفحات دي بتقرأ وتكتب من Worker/D1 بدل Firebase.
 - index.html (المدير) وcashier.html (الكاشير) فيها `__DATA_MODE__="api"`.
-- العنوان في `window.__API_BASE__` (https://mashal-pos.pages.dev).
+- العنوان في `window.__API_BASE__` (https://mashal-pos-api.mashal-pos.workers.dev).
 
 ## البناء
 ```

@@ -1,0 +1,39 @@
+<!doctype html>
+<html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>اختبار API — صيدليات د. هاني مشعل</title>
+<style>body{font-family:Tahoma,Arial,sans-serif;background:#0B1B33;color:#fff;padding:18px;}input,button{font:inherit;padding:8px;border-radius:8px;border:1px solid #33507a;margin:3px;}input{width:340px;background:#0f2647;color:#fff;}button{background:#12A45B;color:#fff;font-weight:800;cursor:pointer;}pre{background:#08142a;padding:10px;border-radius:8px;white-space:pre-wrap;font-size:12px;}h1{font-size:18px;}</style></head>
+<body>
+<h1>اختبار Cloudflare API</h1>
+<div><input id="base" placeholder="https://mashal-pos-api.xxx.workers.dev" /></div>
+<div><input id="user" placeholder="اسم المستخدم (u-01)" value="u-01" /></div>
+<div><input id="pass" type="password" placeholder="كلمة السر" /></div>
+<button onclick="run()">تشغيل الاختبار</button>
+<pre id="out">جاهز.</pre>
+<script>
+function log(s){ document.getElementById('out').textContent += '\n' + s; }
+function clear(){ document.getElementById('out').textContent = ''; }
+async function run(){
+  clear();
+  var base = document.getElementById('base').value.replace(/\/$/, '');
+  var user = document.getElementById('user').value, pass = document.getElementById('pass').value;
+  if (!base) return log('اكتب رابط الـWorker');
+  var t0 = Date.now();
+  try {
+    var r = await fetch(base + '/api/login', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({username:user, password:pass})});
+    var b = await r.json().catch(function(){ return {}; });
+    log('login: HTTP ' + r.status + ' (' + (Date.now()-t0) + 'ms)' + (b.token ? ' — توكن ✅' : ' — ' + JSON.stringify(b).slice(0,120)));
+    if (!b.token) return;
+    var s = await fetch(base + '/api/sync', {headers:{authorization:'Bearer ' + b.token}});
+    var d = await s.json().catch(function(){ return {}; });
+    log('sync: HTTP ' + s.status);
+    var counts = Object.keys(d).map(function(k){ return k + '=' + (Array.isArray(d[k]) ? d[k].length : typeof d[k]); });
+    log(counts.join(', '));
+    var items = d.items || [];
+    log('أول صنف: ' + (items[0] ? (items[0].name_ar + ' / ' + items[0].sell_price) : 'لا يوجد'));
+    var e = await fetch(base + '/api/export', {headers:{authorization:'Bearer ' + b.token}});
+    log('export: HTTP ' + e.status);
+  } catch (err) {
+    log('خطأ: ' + (err && err.message) + ' — غالبًا CORS أو الرابط غلط');
+  }
+}
+</script>
+</body></html>

@@ -140,6 +140,11 @@
     deleteDoc: deleteDoc,
     exportBackup: function () { return DA.exportAll(); },
     reload: load,
+    signIn: function (email, pass) {
+      var u = window.__API_USER__ || email || '';
+      return DA.login(u, pass);
+    },
+    signOut: function () { return DA.logout(); },
     pending: function () { return pending.slice(); },
     db: dbShim,
     auth: { currentUser: function () { return DA.me(); } }

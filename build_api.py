@@ -11,7 +11,8 @@ def rd(p):
     with open(os.path.join(ROOT, p), encoding='utf-8') as f:
         return f.read()
 
-FLAGS = ('<script>window.__DATA_MODE__="api";window.__API_BASE__=%r;</script>\n' % API_BASE)
+API_USER = os.environ.get('API_USER', 'u-01')
+FLAGS = ('<script>window.__DATA_MODE__="api";window.__API_BASE__=%r;window.__API_USER__=%r;</script>\n' % (API_BASE, API_USER))
 ADAPTER = '<script>\n' + rd('src/api-adapter.js') + '\n</script>\n'
 STORE = '<script>\n' + rd('src/api-store.js') + '\n</script>\n'
 
