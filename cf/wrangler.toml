@@ -10,3 +10,6 @@ database_id = "PUT_D1_DATABASE_ID_HERE"
 [vars]
 # خليه في Secrets مش هنا: wrangler secret put TOKEN_SECRET
 TOKEN_SECRET = "CHANGE_ME_LONG_RANDOM"
+
+[triggers]
+crons = ["0 2 * * *"]

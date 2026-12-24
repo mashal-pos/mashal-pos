@@ -84,3 +84,5 @@ CREATE TABLE audit (
   branch_id INTEGER, action TEXT, detail TEXT, allowed INTEGER
 );
 CREATE INDEX idx_audit_ts ON audit(ts);
+
+CREATE TABLE IF NOT EXISTS backups (id TEXT PRIMARY KEY, created_at TEXT, bytes INTEGER, payload TEXT);
