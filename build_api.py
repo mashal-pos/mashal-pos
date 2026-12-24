@@ -55,7 +55,8 @@ MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/password.js') + '\n</script>\n'
-                 + '<script>\n' + rd('src/reportkpi.js') + '\n</script>\n')
+                 + '<script>\n' + rd('src/reportkpi.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/branchcompare.js') + '\n</script>\n')
 
 
 def strip_scripts(html, dst_html):
