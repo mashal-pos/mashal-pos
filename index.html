@@ -1928,6 +1928,7 @@ window.__FIREBASE_CONFIG__ = {
   }
 
   function apply(records) {
+    if (window.POSPerms2 && !POSPerms2.require('import_items')) return;
     try {
       var db = window.Store.read();
       var items = (db.items || []).slice();
@@ -2337,6 +2338,7 @@ window.__FIREBASE_CONFIG__ = {
   }
 
   function settle(id) {
+    if (window.POSPerms2 && !POSPerms2.require('deficit_settle')) return;
     var d = cache.filter(function (x) { return x.id === id; })[0];
     if (!d) return;
     var why = prompt('سبب التسوية (مطلوب):', '');
@@ -2428,6 +2430,7 @@ window.__FIREBASE_CONFIG__ = {
   }
 
   function submit(inv) {
+    if (window.POSPerms2 && !POSPerms2.require('returns_create')) return;
     var why = ($('posRetWhy').value || '').trim();
     if (!why) { toast('اكتب سبب الإرجاع', false); return; }
     var picked = [];
@@ -2776,6 +2779,7 @@ window.__FIREBASE_CONFIG__ = {
   }
 
   function setLocation(key) {
+    if (window.POSPerms2 && !POSPerms2.require('stock_location')) return;
     var p = key.split('|'), code = p[0], bid = p[1], batch = p[2];
     var s = (db().stock || []).filter(function (x) {
       return String(x.item_code) === code && String(x.branch_id || 1) === String(bid) && String(x.batch_no || '') === String(batch);
@@ -2823,6 +2827,7 @@ window.__FIREBASE_CONFIG__ = {
     return it ? it.item_code : '';
   }
   function doTransfer() {
+    if (window.POSPerms2 && !POSPerms2.require('stock_transfer')) return;
     var from = ($('posWhFrom') || {}).value || '1';
     var to = ($('posWhTo') || {}).value || '2';
     var raw = ($('posWhCode') || {}).value || '';
