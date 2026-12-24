@@ -23,6 +23,8 @@ API_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || window
 
 def build(src_html, dst_html):
     html = rd(src_html)
+    # في وضع API: ممنوع بذر البيانات الافتراضية (بتغطي على بيانات السيرفر وبتدفعها للـAPI)
+    html = html.replace('function ensureSeed() {', 'function ensureSeed() { if (window.__DATA_MODE__ === \'api\') return;', 1)
     # في وضع API بس: أوقف تهيئة Firebase واستخدم Store الـAPI
     html = html.replace('  var cfg = window.__FIREBASE_CONFIG__;',
                         '  ' + API_GUARD + 'var cfg = window.__FIREBASE_CONFIG__;', 1)

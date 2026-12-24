@@ -273,6 +273,7 @@
 
   var StoreApi = {
     key: 'meshaal_api_v1',
+    isApi: true,
     backend: 'api',
     read: function () { return assemble(); },
     write: write,
@@ -285,7 +286,12 @@
     reload: load,
     signIn: function (email, pass) {
       var u = (window.__apiUserName && window.__apiUserName()) || window.__API_USER__ || email || '';
-      return DA.login(u, pass).then(function (r) { return load().then(function () { return r; }); });
+      return DA.login(u, pass).then(function (r) {
+        return load().then(function () {
+          try { if (typeof window.Store.onAuth === 'function') window.Store.onAuth(DA.me()); } catch (e) {}
+          return r;
+        });
+      });
     },
     signOut: function () { return DA.logout(); },
     pending: function () { return pending.slice(); },
@@ -4598,7 +4604,7 @@ window.__FIREBASE_CONFIG__ = {
 
   Store.subscribe(function () { renderAll(); });
 
-  function ensureSeed() {
+  function ensureSeed() { if (window.__DATA_MODE__ === 'api') return;
     var cur = Store.read();
     if (cur && Array.isArray(cur.items) && cur.items.length) return;
     saveDB(seed(defaultDB()));
