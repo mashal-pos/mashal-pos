@@ -3403,7 +3403,7 @@ window.__FIREBASE_CONFIG__ = {
       '<button type="button" class="btn-main btn-green" id="posAccAdd" style="margin-top:8px;">إضافة عميل</button>';
     scr.appendChild(card);
     var st = document.createElement('style');
-    st.textContent = '.acc-btn{border:1px solid #091326;background:#fff;color:#091326;border-radius:6px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer;}';
+    st.textContent = '#posAccBody{overflow-x:auto;}#posAccBody table{min-width:420px;}#posAccBody th,#posAccBody td{white-space:nowrap;padding:3px 4px;}.acc-btn{border:1px solid #091326;background:#fff;color:#091326;border-radius:6px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer;}';
     document.head.appendChild(st);
     $('posAccAdd').addEventListener('click', addCustomer);
     render();
