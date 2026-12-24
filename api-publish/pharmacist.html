@@ -105,7 +105,10 @@
     write: function (db) { return Promise.reject(new Error('write ممنوع في وضع API — استخدم op')); },
     op: function (action, payload) {
       if (!CAPS[action]) return Promise.reject(new Error('العملية ' + action + ' مش مدعومة على السيرفر بعد'));
-      return req('/api/op', { method: 'POST', body: { action: action, payload: payload } });
+      // الـWorker بيقرأ حقول العملية على المستوى الأعلى: {action:'invoices.write', invoice:{...}}
+      var body = { action: action };
+      if (payload && typeof payload === 'object') { Object.keys(payload).forEach(function (k) { body[k] = payload[k]; }); }
+      return req('/api/op', { method: 'POST', body: body });
     },
     exportAll: function () { return req('/api/export'); },
     supports: function (action) { return !!CAPS[action]; }
