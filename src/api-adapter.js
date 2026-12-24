@@ -78,7 +78,9 @@
         var data = (resp && resp.data) ? resp.data : resp;   // الـWorker بيرجع {user, data:{...}}
         var out = {};
         COLLS.forEach(function (c) {
-          var rows = data[c] || [];
+          var raw = data[c];
+          var rows = Array.isArray(raw) ? raw
+            : (raw && typeof raw === 'object' ? Object.keys(raw).map(function (k) { return { k: k, v: raw[k] }; }) : []);
           out[c] = rows.map(function (r) {
             var o = {};
             Object.keys(r).forEach(function (k) { o[k] = r[k]; });
