@@ -1939,15 +1939,23 @@ window.__FIREBASE_CONFIG__ = {
   function download() {
     if (!allowed()) return;
     try {
-      var json = window.Store.exportBackup();
-      var blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      Promise.resolve(window.Store.exportBackup()).then(function (res) {
+        var json = typeof res === 'string' ? res : JSON.stringify(res, null, 2);
+        if (!json || json === 'null' || json === '{}') {
+          status('تعذر إنشاء النسخة: مفيش بيانات راجعة من السيرفر.', 'err');
+          return;
+        }
+        var blob = new Blob([json], { type: 'application/json;charset=utf-8' });
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'mashal-backup-' + stamp() + '.json';
       document.body.appendChild(a);
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-      status('تم تنزيل النسخة الاحتياطية (' + Math.round(json.length / 1024) + ' كيلوبايت).', 'ok');
+      status('تم تنزيل النسخة الاحتياطية (' + Math.max(1, Math.round(json.length / 1024)) + ' كيلوبايت).', 'ok');
+      }).catch(function (e) {
+        status('تعذر إنشاء النسخة: ' + (e && e.message ? e.message : e), 'err');
+      });
     } catch (e) {
       status('تعذر إنشاء النسخة: ' + (e && e.message ? e.message : e), 'err');
     }
