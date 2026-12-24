@@ -3273,6 +3273,150 @@ window.__FIREBASE_CONFIG__ = {
 </script>
 <script>
 /* =====================================================================
+   الحسابات والآجل وحد الائتمان — شاشة المدير (التقارير)
+   العملاء في مجموعة customers، الحركات في credit_tx
+   ===================================================================== */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) { return (Number(n) || 0).toFixed(2); }
+  function num(n) { return Number(n) || 0; }
+  function db() { try { return Store.read() || {}; } catch (e) { return {}; } }
+  function toast(msg, ok) {
+    if (window.POSBridge && POSBridge.toast) return POSBridge.toast(msg);
+    var t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:' + (ok === false ? '#B42318' : '#091326') +
+      ';color:#fff;padding:10px 18px;border-radius:10px;font-size:13px;font-weight:800;z-index:99999;';
+    document.body.appendChild(t); setTimeout(function () { t.remove(); }, 3200);
+  }
+  function stamp() { return new Date().toISOString().slice(0, 16).replace('T', ' '); }
+  function customers() { return (db().customers || []).slice(); }
+  function custById(id) { return customers().filter(function (c) { return String(c.customer_id) === String(id); })[0]; }
+
+  function check(customerId, amount) {
+    var c = custById(customerId);
+    if (!c) return { ok: false, reason: 'العميل مش موجود' };
+    var limit = num(c.credit_limit), bal = num(c.balance), amt = num(amount);
+    if (!(limit > 0)) return { ok: false, reason: 'مفيش حد ائتمان متحدد للعميل' };
+    var remaining = limit - bal;
+    if (amt > remaining) return { ok: false, reason: 'المبلغ أكبر من المتاح (' + money(Math.max(0, remaining)) + ')', remaining: remaining };
+    return { ok: true, remaining: remaining - amt };
+  }
+
+  function render() {
+    var box = $('posAccBody'); if (!box) return;
+    var list = customers().sort(function (a, b) { return num(b.balance) - num(a.balance); });
+    if (!list.length) { box.innerHTML = '<div class="row-meta">مفيش عملاء على الحساب. ضيف عميل من الفورم تحت.</div>'; return; }
+    box.innerHTML = '<table style="width:100%;font-size:11.5px;"><thead><tr><th align="right">العميل</th><th align="right">الموبايل</th><th align="right">حد الائتمان</th><th align="right">المستحق</th><th align="right">المتاح</th><th align="right">إجراء</th></tr></thead><tbody>' +
+      list.map(function (c) {
+        var limit = num(c.credit_limit), bal = num(c.balance), rem = limit - bal;
+        var col = rem <= 0 ? '#B42318' : (rem < limit * 0.2 ? '#B54708' : '#0B7A3B');
+        return '<tr><td style="font-weight:800;">' + esc(c.name) + '</td><td>' + esc(c.phone || '—') + '</td><td>' + money(limit) + '</td><td style="font-weight:800;">' + money(bal) +
+          '</td><td style="color:' + col + ';font-weight:800;">' + money(rem) + '</td><td><button type="button" class="acc-btn" data-pay="' + esc(c.customer_id) + '">دفعة</button> ' +
+          '<button type="button" class="acc-btn" data-chg="' + esc(c.customer_id) + '">آجل</button></td></tr>';
+      }).join('') + '</tbody></table>';
+    [].slice.call(box.querySelectorAll('[data-pay]')).forEach(function (b) { b.addEventListener('click', function () { payment(b.getAttribute('data-pay')); }); });
+    [].slice.call(box.querySelectorAll('[data-chg]')).forEach(function (b) { b.addEventListener('click', function () { charge(b.getAttribute('data-chg')); }); });
+  }
+
+  function saveCustomer(c) {
+    var d = db();
+    d.customers = d.customers || [];
+    var ex = d.customers.filter(function (x) { return String(x.customer_id) === String(c.customer_id); })[0];
+    if (ex) { Object.keys(c).forEach(function (k) { ex[k] = c[k]; }); }
+    else d.customers.push(c);
+    return Store.write(d).then(function () {
+      return Store.db.collection('customers').doc(c.customer_id).set(c, { merge: true });
+    });
+  }
+
+  function addCustomer() {
+    var name = (($('posAccName') || {}).value || '').trim();
+    var phone = (($('posAccPhone') || {}).value || '').trim();
+    var limit = num(($('posAccLimit') || {}).value);
+    if (!name) return toast('اكتب اسم العميل', false);
+    if (!(limit > 0)) return toast('حد الائتمان لازم يكون أكبر من صفر', false);
+    var id = 'C-' + Date.now().toString(36).slice(-6).toUpperCase();
+    saveCustomer({ customer_id: id, name: name, phone: phone, credit_limit: limit, balance: 0, created_at: stamp(), active: true })
+      .then(function () {
+        toast('تم إضافة العميل ' + name);
+        ['posAccName', 'posAccPhone', 'posAccLimit'].forEach(function (i) { if ($(i)) $(i).value = ''; });
+        render();
+      }).catch(function (e) { toast('تعذر الحفظ: ' + ((e && e.code) || 'خطأ'), false); });
+  }
+
+  function logTx(rec) {
+    return Store.db.collection('credit_tx').doc(rec.tx_id).set(rec).catch(function () {});
+  }
+
+  function payment(id) {
+    var c = custById(id); if (!c) return;
+    var raw = prompt('قيمة الدفعة من ' + c.name + ' (المستحق ' + money(c.balance) + '):', '');
+    if (raw === null) return;
+    var amt = num(raw);
+    if (!(amt > 0)) return toast('قيمة غير صحيحة', false);
+    var why = prompt('طريقة/ملاحظة الدفعة (نقدي/فودافون كاش/تحويل):', 'نقدي') || '';
+    c.balance = +(num(c.balance) - amt).toFixed(2);
+    saveCustomer(c).then(function () {
+      return logTx({ tx_id: 'CT-' + Date.now(), customer_id: id, type: 'payment', amount: amt, note: why, at: stamp() });
+    }).then(function () {
+      var d = db(); d.notifications = d.notifications || [];
+      d.notifications.unshift({ id: 'N-ACC-' + Date.now(), title: 'دفعة من ' + c.name + ' (' + money(amt) + ')', reason: why || 'دفعة', branch_id: 1, user_id: '', created_at: stamp(), type: 'credit' });
+      d.notifications = d.notifications.slice(0, 60); Store.write(d);
+      toast('تم تسجيل الدفعة — المستحق بقى ' + money(c.balance));
+      render();
+    }).catch(function (e) { toast('تعذر التسجيل: ' + ((e && e.code) || 'خطأ'), false); });
+  }
+
+  function charge(id) {
+    var c = custById(id); if (!c) return;
+    var raw = prompt('قيمة الآجل على ' + c.name + ' (المتاح ' + money(num(c.credit_limit) - num(c.balance)) + '):', '');
+    if (raw === null) return;
+    var amt = num(raw);
+    if (!(amt > 0)) return toast('قيمة غير صحيحة', false);
+    var chk = check(id, amt);
+    if (!chk.ok) return toast('مرفوض: ' + chk.reason, false);
+    var inv = prompt('رقم الفاتورة المرتبطة (اختياري):', '') || '';
+    c.balance = +(num(c.balance) + amt).toFixed(2);
+    saveCustomer(c).then(function () {
+      return logTx({ tx_id: 'CT-' + Date.now(), customer_id: id, type: 'charge', amount: amt, invoice_no: inv, at: stamp() });
+    }).then(function () {
+      toast('تم تسجيل آجل ' + money(amt) + ' — المستحق ' + money(c.balance));
+      render();
+    }).catch(function (e) { toast('تعذر التسجيل: ' + ((e && e.code) || 'خطأ'), false); });
+  }
+
+  function mount() {
+    var scr = $('scr-reports'); if (!scr || $('posAccCard')) return;
+    var card = document.createElement('div');
+    card.className = 'card'; card.id = 'posAccCard';
+    card.innerHTML = '<div class="card-title">الحسابات والآجل</div>' +
+      '<div class="row-meta" style="margin-bottom:6px;">حد ائتمان لكل عميل، المستحق والمتاح، ودفعات. البيع الآجل بيتوقف لو عدّى الحد.</div>' +
+      '<div id="posAccBody"></div>' +
+      '<div class="fld-label" style="margin-top:10px;">عميل جديد</div>' +
+      '<input class="fld-input" id="posAccName" placeholder="اسم العميل" />' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">' +
+      '<input class="fld-input" id="posAccPhone" placeholder="الموبايل" />' +
+      '<input class="fld-input" id="posAccLimit" type="number" step="any" placeholder="حد الائتمان" /></div>' +
+      '<button type="button" class="btn-main btn-green" id="posAccAdd" style="margin-top:8px;">إضافة عميل</button>';
+    scr.appendChild(card);
+    var st = document.createElement('style');
+    st.textContent = '.acc-btn{border:1px solid #091326;background:#fff;color:#091326;border-radius:6px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer;}';
+    document.head.appendChild(st);
+    $('posAccAdd').addEventListener('click', addCustomer);
+    render();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  setTimeout(mount, 800); setTimeout(mount, 2500);
+  window.POSCredit = { check: check, mount: mount, render: render, add: addCustomer };
+})();
+
+</script>
+<script>
+/* =====================================================================
    جسر الربط الموحّد — تطبيق المدير والمساعد
    كل القراءة/الكتابة بتمر من Store (localStorage دلوقتي، Supabase بعدين).
    مفيش أي تعديل على HTML/CSS التصميم — كل الإضافات عناصر بتتبني بنفس الكلاسات.
