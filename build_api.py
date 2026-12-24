@@ -82,7 +82,8 @@ def build(src_html, dst_html):
     if dst_html == 'index.html':
         html = html.replace('</head>', MANAGER_EXTRA + '</head>', 1)
     if dst_html == 'cashier.html':
-        html = html.replace('</head>', '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n</head>', 1)
+        html = html.replace('</head>', '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n'
+                            + '<script>\n' + rd('src/cashier-rules.js') + '\n</script>\n</head>', 1)
     # الفلاج لازم يبقى قبل أي سكربت
     html = html.replace('<head>', '<head>\n' + flags_for(dst_html) + ADAPTER + STORE + API_LOGIN + API_LOGOUT, 1) if '<head>' in html else flags_for(dst_html) + ADAPTER + STORE + API_LOGIN + API_LOGOUT + html
     # مفيش حقن تاني في نهاية الصفحة — كله في <head>
