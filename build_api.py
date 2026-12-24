@@ -12,7 +12,15 @@ def rd(p):
         return f.read()
 
 API_USER = os.environ.get('API_USER', 'u-01')
-FLAGS = ('<script>window.__DATA_MODE__="api";window.__API_BASE__=%r;window.__API_USER__=%r;</script>\n' % (API_BASE, API_USER))
+# الحساب المشترك للكاشير (قرار محمد: دخول كاشير واحد مشترك، من غير اختيار موظف)
+CASHIER_USER = os.environ.get('API_CASHIER_USER', 'u-03')
+
+
+def flags_for(dst_html):
+    user = CASHIER_USER if dst_html == 'cashier.html' else API_USER
+    page = 'cashier' if dst_html == 'cashier.html' else ('pharmacist' if dst_html == 'pharmacist.html' else 'manager')
+    return ('<script>window.__DATA_MODE__="api";window.__API_BASE__=%r;window.__API_USER__=%r;window.__API_PAGE__=%r;</script>\n'
+            % (API_BASE, user, page))
 ADAPTER = '<script>\n' + rd('src/api-adapter.js') + '\n</script>\n'
 STORE = '<script>\n' + rd('src/api-store.js') + '\n</script>\n'
 API_LOGIN = '<script>\n' + rd('src/api-login.js') + '\n</script>\n'
@@ -29,7 +37,8 @@ PHARM_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || wind
 # قرارات محمد (٢٤ ديسمبر): مفيش موظفين ومفيش بيع آجل
 DROP_SCRIPTS = ('src/creditpay.js', 'src/userpick.js', 'src/accounts.js')
 MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
-                 + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n')
+                 + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n')
 
 
 def strip_scripts(html, dst_html):
@@ -60,7 +69,7 @@ def build(src_html, dst_html):
     if dst_html == 'index.html':
         html = html.replace('</head>', MANAGER_EXTRA + '</head>', 1)
     # الفلاج لازم يبقى قبل أي سكربت
-    html = html.replace('<head>', '<head>\n' + FLAGS + ADAPTER + STORE + API_LOGIN + API_LOGOUT, 1) if '<head>' in html else FLAGS + ADAPTER + STORE + API_LOGIN + API_LOGOUT + html
+    html = html.replace('<head>', '<head>\n' + flags_for(dst_html) + ADAPTER + STORE + API_LOGIN + API_LOGOUT, 1) if '<head>' in html else flags_for(dst_html) + ADAPTER + STORE + API_LOGIN + API_LOGOUT + html
     # مفيش حقن تاني في نهاية الصفحة — كله في <head>
     with open(os.path.join(OUT, dst_html), 'w', encoding='utf-8') as f:
         f.write(html)

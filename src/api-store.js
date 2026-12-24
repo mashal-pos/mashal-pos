@@ -208,9 +208,14 @@
     reload: load,
     signIn: function (email, pass) {
       var u = '';
-      try { u = localStorage.getItem('mashal_api_user_name') || ''; } catch (e) {}
-      if (!u && window.__apiUserName) u = window.__apiUserName();
-      if (!u) u = window.__API_USER__ || email || '';
+      /* شاشة الكاشير: حساب مشترك واحد ثابت — مفيش اختيار موظف ومفيش اسم مستخدم */
+      if (window.__API_PAGE__ === 'cashier' && window.__API_USER__) {
+        u = window.__API_USER__;
+      } else {
+        try { u = localStorage.getItem('mashal_api_user_name') || ''; } catch (e) {}
+        if (!u && window.__apiUserName) u = window.__apiUserName();
+        if (!u) u = window.__API_USER__ || email || '';
+      }
       return DA.login(u, pass).then(function (r) {
         return load().then(function () {
           try { if (typeof window.Store.onAuth === 'function') window.Store.onAuth(DA.me()); } catch (e) {}

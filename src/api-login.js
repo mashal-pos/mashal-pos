@@ -5,6 +5,8 @@
 (function () {
   'use strict';
   if (window.__DATA_MODE__ !== 'api') return;
+  /* الكاشير بيدخل بحساب مشترك ثابت: كلمة السر بس، مفيش خانة اسم مستخدم */
+  if (window.__API_PAGE__ === 'cashier') return;
   var KEY = 'mashal_api_user_name';
 
   function $(id) { return document.getElementById(id); }
