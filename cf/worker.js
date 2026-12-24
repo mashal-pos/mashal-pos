@@ -53,6 +53,7 @@ async function verify(token, secret) {
 const RULES = {
   'items.price': ['manager'],
   'items.write': ['manager'],
+  'items.delete': ['manager'],
   'invoices.delete': ['manager'],
   'invoices.write': ['manager', 'cashier'],
   'returns.write': ['manager', 'cashier'],
@@ -76,6 +77,28 @@ async function audit(env, user, action, detail, ok, branch) {
   } catch (e) {}
 }
 
+const EXPORT_TABLES = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta', 'customers'];
+
+async function buildExport(env) {
+  const out = {};
+  for (const t of EXPORT_TABLES) {
+    const cols = t === 'staff' ? 'user_id,name,username,role,branch_id,active' : '*';
+    out[t] = (await env.DB.prepare('SELECT ' + cols + ' FROM ' + t).all()).results || [];
+  }
+  return out;
+}
+
+async function runBackup(env) {
+  const data = await buildExport(env);
+  const payload = JSON.stringify(data);
+  if (payload.length > 900000) return { ok: false, error: 'النسخة أكبر من الحد المسموح — استخدم التصدير اليدوي' };
+  const id = new Date().toISOString().slice(0, 10);
+  await env.DB.prepare('INSERT INTO backups (id, created_at, bytes, payload) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at, bytes=excluded.bytes, payload=excluded.payload')
+    .bind(id, new Date().toISOString(), payload.length, payload).run();
+  await env.DB.prepare('DELETE FROM backups WHERE id NOT IN (SELECT id FROM backups ORDER BY created_at DESC LIMIT 7)').run();
+  return { ok: true, id: id, bytes: payload.length };
+}
+
 async function handle(req, env) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
@@ -86,7 +109,7 @@ async function handle(req, env) {
     if (path === '/api/health') {
       let db = 'down';
       try { const r = await env.DB.prepare('SELECT 1 AS ok').first(); db = r && Number(r.ok) === 1 ? 'up' : 'down'; } catch (e) {}
-      return json({ ok: db === 'up', db, ts: new Date().toISOString(), version: env.WORKER_VERSION || 'v2' });
+      return json({ ok: db === 'up', db, ts: new Date().toISOString(), version: env.WORKER_VERSION || 'v4-2026-12-24' });
     }
 
     /* تسجيل الدخول — مع حد للمحاولات وقفل مؤقت */
@@ -281,6 +304,38 @@ async function handle(req, env) {
           .bind(it.item_code, it.barcode || '', it.name_ar, it.name_en || '', it.active_ing || '', it.form || '', it.strength || '', it.pack_size || '', it.cat || 'أدوية', it.unit || 'علبة', it.cost_price || 0, it.sell_price || 0, it.min_stock || 0, it.strips_per_box || 0, it.strip_price || 0, it.requires_rx || 'لا', it.controlled || 'لا', it.hidden ? 1 : 0, new Date().toISOString()).run();
         return json({ ok: true });
       }
+      if (action === 'items.delete') {
+        const code = String(body.item_code || (body.item && body.item.item_code) || '').trim();
+        if (!code) return json({ error: 'محتاج كود الصنف' }, 400);
+        const it = await db.prepare('SELECT * FROM items WHERE item_code = ?').bind(code).first();
+        if (!it) return json({ error: 'الصنف مش موجود' }, 404);
+        if (body.mode === 'hide' || body.hide === true) {
+          await db.prepare('UPDATE items SET hidden = 1, updated_at = ? WHERE item_code = ?').bind(new Date().toISOString(), code).run();
+          await audit(env, user, action, 'إخفاء ' + code, true, 0);
+          return json({ ok: true, item_code: code, hidden: true });
+        }
+        const refs = {};
+        for (const tbl of ['invoices', 'orders', 'returns']) {
+          const r = await db.prepare('SELECT COUNT(*) AS c FROM ' + tbl + ' WHERE lines_json LIKE ?').bind('%"' + code + '"%').first();
+          refs[tbl] = r ? Number(r.c) : 0;
+        }
+        const rd2 = await db.prepare('SELECT COUNT(*) AS c FROM deficits WHERE item_code = ?').bind(code).first();
+        refs.deficits = rd2 ? Number(rd2.c) : 0;
+        const stockRows = (await db.prepare('SELECT branch_id, batch_no, qty FROM stock WHERE item_code = ?').bind(code).all()).results || [];
+        const used = Object.keys(refs).filter(k => refs[k] > 0);
+        const withQty = stockRows.filter(r => Number(r.qty) !== 0);
+        if (used.length || withQty.length) {
+          const why = [];
+          if (used.length) why.push('مستخدم في: ' + used.join(', '));
+          if (withQty.length) why.push('عليه رصيد ' + withQty.map(r => r.qty + ' (فرع ' + r.branch_id + ')').join('، '));
+          await audit(env, user, action, 'مرفوض: ' + code + ' — ' + why.join(' | '), false, 0);
+          return json({ error: 'مينفعش يتمسح نهائي: ' + why.join(' — ') + '. استخدم الإخفاء بدل الحذف.', item_code: code, refs: refs, stock: stockRows, can_hide: true }, 409);
+        }
+        await db.prepare('DELETE FROM stock WHERE item_code = ?').bind(code).run();
+        await db.prepare('DELETE FROM items WHERE item_code = ?').bind(code).run();
+        await audit(env, user, action, 'حذف نهائي ' + code + ' (' + (it.name_ar || '') + ')', true, 0);
+        return json({ ok: true, item_code: code, deleted: true, stock_rows_removed: stockRows.length });
+      }
       if (action === 'invoices.delete') {
         await db.prepare('DELETE FROM invoices WHERE invoice_no = ?').bind(body.invoice_no).run();
         return json({ ok: true });
@@ -427,24 +482,43 @@ async function handle(req, env) {
       return json({ ok: true, action, noop: true });
     }
 
+    /* نسخ احتياطية دورية (مدير فقط) */
+    if (path === '/api/backups' && req.method === 'GET') {
+      if (!allowed(user.role, 'export')) return json({ error: 'التصدير للمدير فقط' }, 403);
+      const rows = (await env.DB.prepare('SELECT id, created_at, bytes FROM backups ORDER BY created_at DESC').all()).results || [];
+      return json({ count: rows.length, backups: rows });
+    }
+    if (path === '/api/backup' && req.method === 'GET') {
+      if (!allowed(user.role, 'export')) return json({ error: 'التصدير للمدير فقط' }, 403);
+      const id = String(url.searchParams.get('id') || '');
+      const row = await env.DB.prepare('SELECT id, created_at, bytes, payload FROM backups WHERE id = ?').bind(id).first();
+      if (!row) return json({ error: 'النسخة مش موجودة' }, 404);
+      await audit(env, user, 'backup_download', row.id, true, 0);
+      return new Response(row.payload, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="backup-' + row.id + '.json"' } });
+    }
+    if (path === '/api/backup/run' && req.method === 'POST') {
+      if (!allowed(user.role, 'export')) return json({ error: 'التصدير للمدير فقط' }, 403);
+      const r = await runBackup(env);
+      await audit(env, user, 'backup_run', String(r.id || r.error || ''), !!r.ok, 0);
+      return json(r, r.ok ? 200 : 500);
+    }
+
     /* تصدير نسخة (مدير فقط) */
     if (path === '/api/export' && req.method === 'GET') {
       const ok = allowed(user.role, 'export');
       await audit(env, user, 'export', '', ok, 0);
       if (!ok) return json({ error: 'التصدير للمدير فقط' }, 403);
-      const tables = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta', 'customers'];
-      const out = {};
-      for (const t of tables) {
-        const cols = t === 'staff' ? 'user_id,name,username,role,branch_id,active' : '*';
-        out[t] = (await env.DB.prepare('SELECT ' + cols + ' FROM ' + t).all()).results || [];
-      }
-      return json(out);
+      return json(await buildExport(env));
     }
 
     return json({ error: 'not found', path }, 404);
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    const r = await runBackup(env);
+    console.log('scheduled backup', JSON.stringify(r));
+  },
   async fetch(req, env) {
     let res;
     try { res = await handle(req, env); }
