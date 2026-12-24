@@ -2551,7 +2551,7 @@ window.__FIREBASE_CONFIG__ = {
     var br = blockRows('repBranches');
     var brHtml = br.length ? table(['الفرع', 'التفاصيل'], br.map(function (r) { return [r[0], r.slice(1).join(' · ')]; })) : '<div style="font-size:10pt;">لا توجد بيانات فروع.</div>';
     var t10 = blockRows('repTop10');
-    var t10Html = t10.length ? table(['#', 'الصنف', 'التفاصيل'], t10.map(function (r, i) { return [String(i + 1), r[0], r.slice(1).join(' · ')]; })) : '<div style="font-size:10pt;">لا توجد مبيعات في الفترة دي.</div>';
+    var t10Html = t10.length ? table(['#', 'الصنف', 'التفاصيل'], t10.map(function (r, i) { return [String(i + 1), String(r[0] || '').replace(/^\s*\d+\s*[.)\-]\s*/, ''), r.slice(1).join(' · ')]; })) : '<div style="font-size:10pt;">لا توجد مبيعات في الفترة دي.</div>';
 
     var box = ensureBox();
     box.innerHTML = '<div style="' + CSS + '">' + header('تقرير المبيعات', period) +
