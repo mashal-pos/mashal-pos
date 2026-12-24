@@ -3729,23 +3729,65 @@ window.__FIREBASE_CONFIG__ = {
     _hisHandleAction(act);
   };
 
-  /* ---------- الإدخال اليدوي/قارئ USB: باركود → كود الصنف ---------- */
+  /* ---------- البحث بكل الطرق + الإدخال اليدوي/قارئ USB ---------- */
+  function arNorm(x) {
+    return String(x == null ? '' : x)
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function findItem(q) {
+    var d = getDB();
+    var nq = arNorm(q);
+    if (!nq) return null;
+    var list = (d.items || []);
+    var exact = list.filter(function (i) {
+      return String(i.barcode) === q || String(i.item_code) === q;
+    })[0];
+    if (exact) return exact;
+    var words = nq.split(' ').filter(Boolean);
+    var hits = list.filter(function (i) {
+      var hay = arNorm([i.name_ar, i.name_en, i.active_ing, i.form, i.pack_size, i.barcode, i.item_code].join(' '));
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    return hits.length ? hits[0] : null;
+  }
   document.addEventListener('keydown', function (ev) {
     var t = ev.target;
     if (!t || t.id !== 'scanInput' || ev.key !== 'Enter') return;
     var q = String(t.value || '').trim();
     if (!q) return;
-    var d = getDB();
-    var byBar = (d.items || []).filter(function (i) { return String(i.barcode) === q; })[0];
-    var byCode = (d.items || []).filter(function (i) { return String(i.item_code) === q; })[0];
-    if (byBar && byBar.hidden === true) { ev.stopImmediatePropagation(); t.value = ''; notify('الصنف ' + (byBar.name_ar || byBar.item_code) + ' مخفي من البيع'); return; }
-    var target = byBar || byCode;
-    if (!target) return;                      // خليه يدور بالاسم زي الأصل
-    if (String(target.item_code) === q) return; // كود الصنف أصلاً — الأصل بيتعامل معاه
+    var hit = findItem(q);
+    if (!hit) return;                                   // سيب معالج محمد يقول "مش موجود"
+    if (hit.hidden === true) {
+      ev.stopImmediatePropagation(); t.value = '';
+      notify('الصنف ' + (hit.name_ar || hit.item_code) + ' مخفي من البيع');
+      return;
+    }
+    if (String(hit.item_code) === q) return;             // كود الصنف زي ما هو
     ev.stopImmediatePropagation();
-    t.value = String(target.item_code);
+    t.value = String(hit.item_code);
     t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
   }, true);
+
+  /* ---------- اختصارات الكاشير ---------- */
+  document.addEventListener('keydown', function (ev) {
+    var tag = (ev.target && ev.target.tagName) || '';
+    var typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    var k = ev.key;
+    if (k === 'F2') { ev.preventDefault(); var si = document.getElementById('scanInput'); if (si) si.focus(); return; }
+    if (k === 'Escape') {
+      var mc = document.getElementById('modalCloseBtn');
+      if (mc && document.getElementById('modalBackdrop')) { ev.preventDefault(); mc.click(); }
+      return;
+    }
+    if (typing) return;
+    if (k === 'F4') { ev.preventDefault(); handleAction('new'); return; }
+    if (k === 'F9') { ev.preventDefault(); handleAction('save'); return; }
+    if (k === 'F7') { ev.preventDefault(); handleAction('print'); return; }
+    if (k === 'F8') { ev.preventDefault(); handleAction('salesReport'); return; }
+    if (k === 'F3') { ev.preventDefault(); handleAction('options'); return; }
+  }, false);
 
   /* ---------- زرار مسح الباركود بالكاميرا ---------- */
   function ensureScanBtn() {
