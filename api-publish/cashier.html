@@ -207,9 +207,12 @@
     if (coll === 'shifts') return DA.op('shifts.write', { shift: doc.closed_at
       ? { mode: 'close', shift_id: doc.shift_id, expected_cash: doc.expected_cash, counted_cash: doc.counted_cash, note: doc.handover_note || doc.note || '' }
       : { mode: 'open', opening_cash: doc.opening_cash, shift_id: doc.shift_id, branch_id: doc.branch_id } });
-    if (coll === 'notifications') return DA.op('notifications.write', { notification: {
-      title: doc.title, reason: doc.reason, type: doc.type, user_id: doc.user_id, branch_id: doc.branch_id
-    } });
+    if (coll === 'notifications') {
+      if (!doc.title && !doc.reason) return null;   // إشعار فاضي ما يتبعتش
+      return DA.op('notifications.write', { notification: {
+        title: doc.title, reason: doc.reason, type: doc.type, user_id: doc.user_id, branch_id: doc.branch_id
+      } });
+    }
     if (coll === 'meta') return DA.op('meta.write', { meta: doc });
     if (coll === 'invoices') return DA.op('invoices.write', { invoice: doc });
     if (coll === 'orders') return DA.op('orders.write', { order: doc });
@@ -220,6 +223,33 @@
 
   function write(newDb) {
     var ops = [];
+    // حماية الترقيم: ما ينفعش العدّاد المحلي يقل عن عدّاد السيرفر (كان بيدهس فواتير)
+    try {
+      if (newDb && newDb.meta && view.meta) {
+        ['next_inv_seq', 'next_order_seq'].forEach(function (k) {
+          var srv = Number(view.meta[k] || 0), loc = Number(newDb.meta[k] || 0);
+          if (srv && (!loc || loc < srv)) newDb.meta[k] = srv;
+        });
+      }
+    } catch (e) {}
+    // حماية من دهس رقم فاتورة موجود: لو الرقم مستخدم، خد الرقم اللي بعده
+    try {
+      if (newDb && Array.isArray(newDb.invoices)) {
+        var used = {};
+        (view.invoices || []).forEach(function (i) { used[String(i.invoice_no)] = 1; });
+        var maxNo = 0;
+        Object.keys(used).forEach(function (n) { var m = /^F-(\d+)$/.exec(n); if (m) maxNo = Math.max(maxNo, Number(m[1])); });
+        newDb.invoices.forEach(function (inv) {
+          if (!inv || !inv.invoice_no) return;
+          if (used[String(inv.invoice_no)]) {
+            maxNo = Math.max(maxNo + 1, Number((view.meta || {}).next_inv_seq || 0) || 0);
+            inv.invoice_no = 'F-' + String(maxNo).padStart(6, '0');
+            used[inv.invoice_no] = 1;
+          }
+        });
+        if (maxNo) { newDb.meta = newDb.meta || {}; newDb.meta.next_inv_seq = maxNo + 1; }
+      }
+    } catch (e) {}
     COLLS.forEach(function (coll) {
       if (coll === 'meta') return;
       var next = (newDb[coll] || []).filter(function (o) { return o && !o._placeholder; });
@@ -235,9 +265,10 @@
         }
         delete prevById[id];
       });
+      // ملاحظة أمان: مفيش حذف تلقائي من فرق الكتابة (كان بيمسح فواتير بالغلط).
+      // الحذف بيحصل بس عن طريق Store.deleteDoc صراحةً.
       Object.keys(prevById).forEach(function (id) {
-        var p = opFor(coll, prevById[id], true);
-        if (p) ops.push(p); else pending.push({ coll: coll, del: id });
+        pending.push({ coll: coll, skippedDelete: id });
       });
     });
     // تحديث محلي فوري
