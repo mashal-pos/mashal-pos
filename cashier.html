@@ -2057,6 +2057,13 @@ window.__FIREBASE_CONFIG__ = {
   }
 
   /* ---------- مستمعو اللقطات (تبدأ بعد الدخول) ---------- */
+  var unsubs = [];
+  function stopListeners() {
+    unsubs.forEach(function (f) { try { f(); } catch (e) {} });
+    unsubs = [];
+    COLLS.forEach(function (c) { loaded[c] = false; });
+    loaded.meta = false;
+  }
   function startListeners() {
     COLLS.forEach(function (coll) {
       var ref = db.collection(coll);
@@ -2065,7 +2072,7 @@ window.__FIREBASE_CONFIG__ = {
         if (!uid) { loaded.orders = true; maybeReady(); return; }
         ref = ref.where('customer_uid', '==', uid);
       }
-      ref.onSnapshot(function (qs) {
+      var un = ref.onSnapshot(function (qs) {
         var next = {};
         qs.forEach(function (d) { next[d.id] = d.data(); });
         cache[coll] = next;
@@ -2073,13 +2080,14 @@ window.__FIREBASE_CONFIG__ = {
         hydrate();
         maybeReady();
       }, function (err) { console.warn('[store] snapshot ' + coll, err && err.code); });
+      unsubs.push(un);
     });
-    db.collection('meta').doc('app').onSnapshot(function (d) {
+    unsubs.push(db.collection('meta').doc('app').onSnapshot(function (d) {
       cache.meta = d.exists ? d.data() : {};
       loaded.meta = true;
       hydrate();
       maybeReady();
-    }, function (err) { console.warn('[store] snapshot meta', err && err.code); });
+    }, function (err) { console.warn('[store] snapshot meta', err && err.code); }));
   }
 
   var migrated = false;
@@ -2287,9 +2295,11 @@ window.__FIREBASE_CONFIG__ = {
     console.warn('[auth] persistence', e && e.code);
   });
 
-  var started = false;
+  var started = false, lastUid = null;
   function onUser(u) {
     Store.user = u || null;
+    var uidNow = u ? u.uid : null;
+    if (uidNow !== lastUid) { lastUid = uidNow; if (started) { started = false; stopListeners(); } }
     if (u && !started) {
       started = true;
       startListeners();
