@@ -3051,7 +3051,7 @@ window.__FIREBASE_CONFIG__ = {
     b.onclick = function () {
       if (!window.POSBarcode) { notify('ماسح الكاميرا غير محمّل على النسخة دي'); return; }
       POSBarcode.scan(function (code) {
-        var list = (window.CATALOG || []);
+        var list = (typeof CATALOG !== 'undefined' && CATALOG) ? CATALOG : [];
         var hit = list.filter(function (x) { return String(x.barcode) === String(code); })[0];
         inp.value = hit ? hit.code : String(code);
         inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
