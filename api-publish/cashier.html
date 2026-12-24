@@ -1625,17 +1625,33 @@
     }
   }
 
+  /* ---------- قبل الدخول: مفيش أرقام مخزون من نسخة محفوظة ----------
+     جدول «البدائل» في التصميم بيترسم من CATALOG التجريبي قبل المزامنة،
+     فبنخفيه لحد ما الدخول يتم والمزامنة تجيب الأرقام الحقيقية. */
+  function mask() {
+    if (!document.getElementById('posUnauthCss')) {
+      var st = document.createElement('style');
+      st.id = 'posUnauthCss';
+      st.textContent = 'html.pos-unauth #altGrid{visibility:hidden !important;}';
+      document.head.appendChild(st);
+    }
+    var ov = document.getElementById('lockOverlay');
+    var locked = ov ? ov.classList.contains('show') : false;
+    document.documentElement.classList.toggle('pos-unauth', locked);
+  }
+
   var tries = 0;
   var iv = setInterval(function () {
     tries++;
     mount();
     alignBranch();
+    mask();
     if (tries > 240) clearInterval(iv);
   }, 500);
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 
-  window.POSBranchLogin = { branch: savedBranch, set: setBranch, align: alignBranch };
+  window.POSBranchLogin = { branch: savedBranch, set: setBranch, align: alignBranch, mask: mask };
 })();
 
 </script>
