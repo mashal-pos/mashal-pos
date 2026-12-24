@@ -261,17 +261,24 @@ window.__FIREBASE_CONFIG__ = {
     console.error('Firestore config/SDK missing');
     return;
   }
-  if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(cfg);
+  var CUST = !!window.__CUSTOMER_MODE__;
+  var app;
+  if (CUST) {
+    app = (firebase.apps || []).filter(function (a) { return a.name === 'customer'; })[0];
+    if (!app) app = firebase.initializeApp(cfg, 'customer');
+  } else {
+    if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(cfg);
+    app = firebase.app();
+  }
 
-  var auth = firebase.auth();
-  var db = firebase.firestore();
+  var auth = firebase.auth(app);
+  var db = firebase.firestore(app);
 
   try { db.settings({ ignoreUndefinedProperties: true }); } catch (e) {}
   var persistenceReady = db.enablePersistence({ synchronizeTabs: true }).catch(function (err) {
     console.warn('[store] persistence:', err && err.code);
   });
 
-  var CUST = !!window.__CUSTOMER_MODE__;
   var COLLS = CUST ? ['items', 'stock', 'orders'] : ['items', 'stock', 'orders', 'invoices', 'notifications', 'shifts'];
   var cache = { items: {}, stock: {}, orders: {}, invoices: {}, notifications: {}, shifts: {}, meta: {} };
   var listeners = [];
