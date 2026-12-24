@@ -500,7 +500,8 @@ window.__FIREBASE_CONFIG__ = {
       (o.rx_note ? '<div class="note" style="margin-top:8px">ملاحظة العميل: ' + esc(o.rx_note) + '</div>' : '') +
       '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:14px 0 6px">الأصناف</div>' + lines +
       '<div class="kv"><span>الإجمالي</span><b>' + money(o.total) + '</b></div>' +
-      (o.rx_image ? '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:14px 0 6px">صورة الوصفة</div><img class="rx" src="' + o.rx_image + '" />' : '') +
+      (o.rx_image ? '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:14px 0 6px">صورة الوصفة</div><img class="rx" src="' + o.rx_image + '" />'
+        : (o.has_rx ? '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:14px 0 6px">صورة الوصفة</div><div id="rxBox"><button class="btn" id="btnRx">📄 عرض صورة الوصفة</button></div>' : '')) +
       (Number(o.status) === 1 ?
         '<div class="row2" style="margin-top:14px">' +
         '<button class="btn" id="btnAccept">قبول وتجهيز (يحجز الرصيد)</button>' +
@@ -515,6 +516,14 @@ window.__FIREBASE_CONFIG__ = {
     if ($('btnAccept')) $('btnAccept').onclick = accept;
     if ($('btnReject')) $('btnReject').onclick = reject;
     if ($('btnSuggest')) $('btnSuggest').onclick = function () { suggest(o); };
+    if ($('btnRx')) $('btnRx').onclick = function () {
+      var box = $('rxBox');
+      box.innerHTML = '<div class="note">بجيب الوصفة…</div>';
+      Store.db.collection('prescriptions').doc('rx-' + o.order_no).get().then(function (snap) {
+        if (!snap.exists || !snap.data().image) { box.innerHTML = '<div class="note">مفيش صورة وصفة محفوظة للطلب ده.</div>'; return; }
+        box.innerHTML = '<img class="rx" src="' + snap.data().image + '" />';
+      }).catch(function (e) { box.innerHTML = '<div class="note">تعذر جلب الوصفة: ' + ((e && e.code) || 'خطأ') + '</div>'; });
+    };
   }
 
   function stockDocId(r) {
