@@ -929,19 +929,12 @@ window.__FIREBASE_CONFIG__ = {
     $('rxErr').textContent = ''; $('btnSendRx').disabled = true;
     var now = new Date().toISOString();
     nextOrderNo().then(function (no) {
-      var note = ($('rxNote').value || '').trim();
-      return Store.db.collection('prescriptions').doc('rx-' + no).set({
-        order_no: Number(no), branch_id: 1, note: note,
-        customer_uid: (Store.user && Store.user.uid) || null,
-        image: rxImage, created_at: now
-      }).then(function () {
-        return Store.db.collection('orders').doc('o-' + no).set({
-          order_no: Number(no), customer_name: me.name || 'عميل', phone: me.phone || '',
-          address: '—', branch_id: 1, mode: 'rx',
-          lines: [], total: 0, status: 1, stock_state: 'pending', customer_uid: (Store.user && Store.user.uid) || null,
-          has_rx: true, rx_note: note,
-          created_at: now, updated_at: now, cancel_reason: ''
-        });
+      return Store.db.collection('orders').doc('o-' + no).set({
+        order_no: Number(no), customer_name: me.name || 'عميل', phone: me.phone || '',
+        address: '—', branch_id: 1, mode: 'rx',
+        lines: [], total: 0, status: 1, stock_state: 'pending', customer_uid: (Store.user && Store.user.uid) || null,
+        rx_image: rxImage, rx_note: ($('rxNote').value || '').trim(),
+        created_at: now, updated_at: now, cancel_reason: ''
       }).then(function () {
         return Store.db.collection('notifications').doc('n-' + no).set({
           id: 'n-' + no, type: 'rx', order_no: Number(no), branch_id: 1,
