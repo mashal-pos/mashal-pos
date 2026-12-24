@@ -134,6 +134,13 @@
       prev.forEach(function (o) { prevById[idOf(coll, o)] = o; });
       next.forEach(function (o) {
         var id = idOf(coll, o);
+        // وردية: ما نفتحش وردية جديدة لو فيه واحدة مفتوحة لنفس الفرع
+        if (coll === 'shifts' && o && !o.closed_at && !(o.__synced)) {
+          var openSame = (view.shifts || []).filter(function (x) {
+            return String(x.branch_id) === String(o.branch_id) && !x.closed_at && String(x.shift_id) !== String(o.shift_id);
+          })[0];
+          if (openSame) { pending.push({ coll: coll, skippedOpen: o.shift_id }); return; }
+        }
         var old = prevById[id];
         if (!old || JSON.stringify(old) !== JSON.stringify(o)) {
           var p = opFor(coll, o, false);
@@ -195,10 +202,14 @@
     readyState: function () { return view.items.length >= 0; },
     assignNumbers: function () { return Promise.resolve(); },
     deleteDoc: deleteDoc,
+    op: function (action, payload) { return DA.op(action, payload); },
     exportBackup: function () { return DA.exportAll(); },
     reload: load,
     signIn: function (email, pass) {
-      var u = (window.__apiUserName && window.__apiUserName()) || window.__API_USER__ || email || '';
+      var u = '';
+      try { u = localStorage.getItem('mashal_api_user_name') || ''; } catch (e) {}
+      if (!u && window.__apiUserName) u = window.__apiUserName();
+      if (!u) u = window.__API_USER__ || email || '';
       return DA.login(u, pass).then(function (r) {
         return load().then(function () {
           try { if (typeof window.Store.onAuth === 'function') window.Store.onAuth(DA.me()); } catch (e) {}

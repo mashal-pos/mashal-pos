@@ -36,6 +36,12 @@
         var body = null;
         try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { raw: txt }; }
         if (!r.ok) {
+          if (r.status === 401 && token()) {
+            // التوكن باطل: امسحه وروّح لشاشة الدخول بدل ما نعرض أصفار
+            setToken(''); setUser(null);
+            try { window.__apiAuthLost = true; if (window.Store) window.Store.authLost = true; } catch (e) {}
+            setTimeout(function () { try { location.reload(); } catch (e) {} }, 200);
+          }
           var err = new Error((body && (body.error || body.message)) || ('HTTP ' + r.status));
           err.status = r.status; err.body = body;
           throw err;
@@ -84,6 +90,11 @@
           out[c] = rows.map(function (r) {
             var o = {};
             Object.keys(r).forEach(function (k) { o[k] = r[k]; });
+            // lines_json جاي نص من D1 — لازم يتفكك عشان شاشة المرتجع والتقارير
+            if ((c === 'invoices' || c === 'orders') && typeof o.lines_json === 'string' && o.lines_json) {
+              try { o.lines = JSON.parse(o.lines_json); } catch (e) { o.lines = []; }
+            }
+            if (Array.isArray(o.lines) === false && o.lines_json) o.lines = [];
             if (c === 'items' && o.item_code) o._id = o.item_code;
             if (c === 'stock' && o.id) o._id = o.id;
             if (c === 'meta') o = { k: r.k, v: r.v };

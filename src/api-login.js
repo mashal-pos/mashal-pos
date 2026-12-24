@@ -29,8 +29,8 @@
   window.__apiUserName = function () {
     var el = $('apiUser');
     var v = el ? el.value.trim() : '';
-    if (!v) { try { v = localStorage.getItem(KEY) || ''; } catch (e) {} }
-    return v || window.__API_USER__ || '';
+    if (v) { try { localStorage.setItem(KEY, v); } catch (e) {} return v; }
+    try { return localStorage.getItem(KEY) || window.__API_USER__ || ''; } catch (e) { return window.__API_USER__ || ''; }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
