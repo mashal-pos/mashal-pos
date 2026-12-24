@@ -2764,7 +2764,7 @@ window.__FIREBASE_CONFIG__ = {
             html += '<div class="perm-row" style="margin-inline-start:38px;font-size:11.5px;">' +
               '<span>' + esc(itemName(s.item_code)) + ' <span class="row-meta">' + esc(s.item_code) + ' • ' + esc(s.batch_no || '—') + '</span></span>' +
               '<span>' + money(s.qty) + ' • <span style="color:' + col + ';font-weight:800;">' + esc(s.expiry_date || '—') + '</span>' +
-              ' <button type="button" class="btn-main btn-green" data-loc="' + esc(s.item_code) + '|' + esc(s.branch_id || 1) + '|' + esc(s.batch_no || '') + '" style="padding:3px 8px;font-size:10.5px;">تحديد الموقع</button></span></div>';
+              ' <button type="button" class="wh-loc" data-loc="' + esc(s.item_code) + '|' + esc(s.branch_id || 1) + '|' + esc(s.batch_no || '') + '" style="border:1px solid #091326;background:#fff;color:#091326;border-radius:6px;padding:2px 7px;font-size:10px;font-weight:800;cursor:pointer;">تحديد الموقع</button></span></div>';
           });
         });
       });
