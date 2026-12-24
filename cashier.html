@@ -3361,6 +3361,8 @@ window.__FIREBASE_CONFIG__ = {
         form: it.form || '',
         pack: it.pack_size || '',
         cat: '',
+        strips: Number(it.strips_per_box) || 0,
+        stripPrice: Number(it.strip_price) || 0,
         price: Number(it.sell_price) || 0,
         cost: Number(it.cost_price) || 0,
         b1: freeQty(db, code, 1),
@@ -3423,8 +3425,10 @@ window.__FIREBASE_CONFIG__ = {
       var d = CATALOG.find(function (x) { return x.id === it.id; });
       if (!d) return;
       var up = unitPrice(d, it.unit);
+      var strips = Number(d.strips) || 0;
+      var boxQty = (it.unit === 'شريط' && strips > 0) ? +(it.qty / strips).toFixed(4) : it.qty;
       out.push({
-        item_code: d.code, name: d.ar, unit: it.unit, qty: it.qty,
+        item_code: d.code, name: d.ar, unit: it.unit, qty: it.qty, box_qty: boxQty, strips: strips,
         unit_price: +up.toFixed(2), line_total: +(up * it.qty).toFixed(2)
       });
     });
@@ -3475,19 +3479,20 @@ window.__FIREBASE_CONFIG__ = {
     var shorts = [];
     for (var i = 0; i < lines.length; i++) {
       var free = freeQty(db, lines[i].item_code, state.branch);
-      if (lines[i].qty > free + 1e-9) {
+      var needQty = (lines[i].box_qty != null ? lines[i].box_qty : lines[i].qty);
+      if (needQty > free + 1e-9) {
         if (!allowNeg) {
           notify('الرصيد المتاح من ' + lines[i].name + ' هو ' + free + ' فقط');
           return;
         }
-        shorts.push({ code: lines[i].item_code, name: lines[i].name, qty: +(lines[i].qty - free).toFixed(4) });
+        shorts.push({ code: lines[i].item_code, name: lines[i].name, qty: +(needQty - free).toFixed(4) });
       }
     }
 
     // تخصيص الدفعات بالصلاحية الأقرب
     var allocations = [], blocked = false;
     lines.forEach(function (l) {
-      var r = allocateFEFO(db, l.item_code, state.branch, l.qty);
+      var r = allocateFEFO(db, l.item_code, state.branch, (l.box_qty != null ? l.box_qty : l.qty));
       if (r.missing > 0) blocked = true;
       allocations.push({ line: l, alloc: r.alloc });
     });

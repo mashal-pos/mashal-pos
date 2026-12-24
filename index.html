@@ -1795,6 +1795,8 @@ window.__FIREBASE_CONFIG__ = {
     cost_price: ['cost price', 'cost', 'سعر الشراء', 'سعر التكلفه', 'التكلفه'],
     sell_price: ['sell price', 'price', 'سعر البيع', 'سعر الجمهور', 'سعر البيع للجمهور', 'البيع'],
     min_stock: ['min stock', 'حد الطلب', 'الحد الادني', 'حد اعاده الطلب'],
+    strips_per_box: ['strips per box', 'strips', 'عدد الشرائط', 'الشرائط في العلبه', 'عدد الشرائط في العلبه'],
+    strip_price: ['strip price', 'سعر الشريط', 'سعر الشريط للجمهور'],
     qty: ['qty', 'quantity', 'الرصيد', 'الكميه', 'الكميه المتاحه', 'الرصيد المتاح', 'المخزون'],
     batch_no: ['batch no', 'batch', 'التشغيله', 'رقم التشغيله', 'الباتش'],
     expiry_date: ['expiry date', 'expiry', 'exp', 'الانتهاء', 'تاريخ الانتهاء', 'الصلاحيه'],
@@ -1837,6 +1839,8 @@ window.__FIREBASE_CONFIG__ = {
         cost_price: num(pick(r, 'cost_price')),
         sell_price: num(pick(r, 'sell_price')),
         min_stock: num(pick(r, 'min_stock')),
+        strips_per_box: num(pick(r, 'strips_per_box')),
+        strip_price: num(pick(r, 'strip_price')),
         qty: num(pick(r, 'qty')),
         batch_no: pick(r, 'batch_no') || 'B1',
         expiry_date: pick(r, 'expiry_date'),
@@ -1852,7 +1856,8 @@ window.__FIREBASE_CONFIG__ = {
     active_ing: 'المادة الفعالة', form: 'الشكل', strength: 'التركيز', pack_size: 'العبوة',
     cat: 'القسم', unit: 'الوحدة', cost_price: 'سعر الشراء', sell_price: 'سعر البيع',
     min_stock: 'حد الطلب', qty: 'الرصيد', batch_no: 'التشغيلة', expiry_date: 'الانتهاء',
-    requires_rx: 'يحتاج وصفة', controlled: 'جدول'
+    requires_rx: 'يحتاج وصفة', controlled: 'جدول',
+    strips_per_box: 'عدد الشرائط', strip_price: 'سعر الشريط'
   };
 
   function status(msg, kind) {
@@ -1897,7 +1902,10 @@ window.__FIREBASE_CONFIG__ = {
           item_code: r.item_code, barcode: r.barcode || r.item_code, name_ar: r.name_ar,
           name_en: r.name_en, active_ing: r.active_ing, form: r.form, strength: r.strength,
           pack_size: r.pack_size, cat: r.cat, unit: r.unit, cost_price: r.cost_price,
-          sell_price: r.sell_price, min_stock: r.min_stock, requires_rx: r.requires_rx,
+          sell_price: r.sell_price, min_stock: r.min_stock,
+          strips_per_box: r.strips_per_box || 0,
+          strip_price: r.strip_price || (r.strips_per_box > 0 ? +(Number(r.sell_price || 0) / r.strips_per_box).toFixed(2) : 0),
+          requires_rx: r.requires_rx,
           controlled: r.controlled, hidden: false
         };
         if (i >= 0) { items[i] = Object.assign({}, items[i], doc); updated++; }
@@ -2450,6 +2458,8 @@ window.__FIREBASE_CONFIG__ = {
       field('وحدة البيع (unit)', 'ai_unit', { value: 'علبة' }) +
       field('سعر الشراء (cost_price)', 'ai_cost', { type: 'number', step: '0.01', value: '0' }) +
       field('سعر البيع (sell_price)', 'ai_sell', { type: 'number', step: '0.01', value: '0' }) +
+      field('عدد الشرائط في العلبة', 'ai_strips', { type: 'number', value: '0' }) +
+      field('سعر الشريط (لو فاضي = سعر العلبة ÷ عدد الشرائط)', 'ai_stripprice', { type: 'number', step: '0.01', value: '' }) +
       field('حد الطلب (min_stock)', 'ai_min', { type: 'number', value: '5' }) +
       field('يحتاج وصفة (requires_rx)', 'ai_rx', { options: [{ v: 'لا', t: 'لا' }, { v: 'نعم', t: 'نعم' }] }) +
       field('دواء جدول (controlled)', 'ai_ctrl', { options: [{ v: 'لا', t: 'لا' }, { v: 'نعم', t: 'نعم' }] }) +
@@ -2469,6 +2479,8 @@ window.__FIREBASE_CONFIG__ = {
         active_ing: val('ai_active'), form: val('ai_form'), strength: val('ai_strength'),
         pack_size: val('ai_pack'), unit: val('ai_unit') || 'علبة',
         cost_price: Number(val('ai_cost')) || 0, sell_price: Number(val('ai_sell')) || 0,
+        strips_per_box: Number(val('ai_strips')) || 0,
+        strip_price: Number(val('ai_stripprice')) || (Number(val('ai_strips')) > 0 ? +(Number(val('ai_sell')) / Number(val('ai_strips'))).toFixed(2) : 0),
         min_stock: Number(val('ai_min')) || 0, requires_rx: val('ai_rx') || 'لا', controlled: val('ai_ctrl') || 'لا',
         cat: val('ai_cat') || 'أدوية'
       };
@@ -2601,6 +2613,8 @@ window.__FIREBASE_CONFIG__ = {
       field('وحدة البيع (unit)', 'ei_unit', { value: it.unit || 'علبة' }) +
       field('سعر الشراء (cost_price)', 'ei_cost', { type: 'number', step: '0.01', value: it.cost_price || 0 }) +
       field('سعر البيع (sell_price)', 'ei_sell', { type: 'number', step: '0.01', value: it.sell_price || 0 }) +
+      field('عدد الشرائط في العلبة', 'ei_strips', { type: 'number', value: it.strips_per_box || 0 }) +
+      field('سعر الشريط (لو فاضي = سعر العلبة ÷ عدد الشرائط)', 'ei_stripprice', { type: 'number', step: '0.01', value: it.strip_price || '' }) +
       field('حد الطلب (min_stock)', 'ei_min', { type: 'number', value: it.min_stock || 0 }) +
       field('يحتاج وصفة (requires_rx)', 'ei_rx', { options: [{ v: 'لا', t: 'لا' }, { v: 'نعم', t: 'نعم' }], value: it.requires_rx || 'لا' }) +
       field('دواء جدول (controlled)', 'ei_ctrl', { options: [{ v: 'لا', t: 'لا' }, { v: 'نعم', t: 'نعم' }], value: it.controlled || 'لا' });
@@ -2624,6 +2638,8 @@ window.__FIREBASE_CONFIG__ = {
         t.pack_size = val('ei_pack'); t.cat = val('ei_cat') || t.cat || 'أدوية';
         t.unit = val('ei_unit') || 'علبة';
         t.cost_price = newCost; t.sell_price = newSell;
+        t.strips_per_box = Number(val('ei_strips')) || 0;
+        t.strip_price = Number(val('ei_stripprice')) || (t.strips_per_box > 0 ? +(newSell / t.strips_per_box).toFixed(2) : 0);
         t.min_stock = Number(val('ei_min')) || 0;
         t.requires_rx = val('ei_rx') || 'لا'; t.controlled = val('ei_ctrl') || 'لا';
         pushNotif('تعديل صنف: ' + ar + ' (#' + code + ')', reason + ' • قبل: ' + before + ' • بعد: ' + ar + ' • ' + money2(t.sell_price) + ' • ' + t.cat, 1, 'item');
