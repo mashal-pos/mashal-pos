@@ -212,12 +212,9 @@
           view.meta = m;
         } else {
           view[c] = (data[c] || []).slice();
+          /* محمد ألغى صور الوصفات — مفيش تحميل صور خالص */
           if (c === 'prescriptions') {
-            view[c].forEach(function (r) {
-              if (!r.image && (r.has_image || r.has_image === 1)) {
-                r.image = (window.__API_BASE__ || '') + '/api/rx-image?order_no=' + encodeURIComponent(r.order_no);
-              }
-            });
+            view[c].forEach(function (r) { if (r) r.image = ''; });
           }
         }
       });
@@ -248,6 +245,11 @@
     if (coll === 'orders') return DA.op('orders.write', { order: doc });
     if (coll === 'returns') return DA.op('returns.write', { ret: doc });
     if (coll === 'staff') return DA.op('staff.write', { staff: doc });
+    if (coll === 'customers') return DA.op('customers.write', { customer: doc });
+    if (coll === 'deficits') return DA.op('deficits.write', { deficit: doc });
+    /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
+       (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */
+    if (coll === 'prescriptions') return null;
     return null;
   }
 
@@ -600,6 +602,44 @@ body{background:#EDE7DC;display:block}
 .login{position:fixed;inset:0;background:var(--cream);display:flex;align-items:center;justify-content:center;z-index:50}
 .login .box{width:340px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:var(--shadow)}
 </style>
+<script>
+/* =====================================================================
+   شاشة الصيدلي — قرار محمد: ألغى صور الوصفات.
+   بنشيل زرار/صورة الوصفة من تفاصيل الطلب. الطلب بيفضل زي ما هو.
+   إضافة فقط — مفيش تعديل على التصميم.
+   ===================================================================== */
+(function () {
+  'use strict';
+  if (window.__DATA_MODE__ !== 'api') return;
+
+  function css() {
+    if (document.getElementById('posNoRxCss')) return;
+    var st = document.createElement('style');
+    st.id = 'posNoRxCss';
+    st.textContent = '#rxBox,img.rx,.rx{display:none !important;}';
+    document.head.appendChild(st);
+  }
+
+  function strip() {
+    /* شيل عنوان «صورة الوصفة» وأي صورة وصفة ظاهرة */
+    try {
+      [].slice.call(document.querySelectorAll('.sec-title')).forEach(function (t) {
+        if ((t.textContent || '').trim() === 'صورة الوصفة') t.style.display = 'none';
+      });
+      [].slice.call(document.querySelectorAll('img.rx')).forEach(function (i) { i.style.display = 'none'; });
+      var box = document.getElementById('rxBox'); if (box) box.style.display = 'none';
+    } catch (e) {}
+  }
+
+  css();
+  strip();
+  var obs = new MutationObserver(function () { strip(); });
+  try { obs.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+  var tries = 0;
+  var iv = setInterval(function () { tries++; css(); strip(); if (tries > 60) clearInterval(iv); }, 500);
+})();
+
+</script>
 </head>
 <body>
 <div id="pharmAdd"></div>

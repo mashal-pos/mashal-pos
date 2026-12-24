@@ -352,6 +352,18 @@
     Store.write(db);
 
     // تسجيل النواقص (بيع بدون رصيد) — للمدير عشان يسوّيها
+    if (shorts.length && isApi()) {
+      shorts.forEach(function (sh1) {
+        try {
+          Promise.resolve(Store.op('deficits.write', {
+            deficit: {
+              item_code: sh1.code, branch_id: state.branch, qty_short: sh1.qty,
+              last_invoice: invoice_no, settled: 0
+            }
+          })).catch(function () {});
+        } catch (e) {}
+      });
+    }
     if (shorts.length && Store.db && window.firebase) {
       shorts.forEach(function (sh1) {
         try {

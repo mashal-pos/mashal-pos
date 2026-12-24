@@ -59,12 +59,9 @@
           view.meta = m;
         } else {
           view[c] = (data[c] || []).slice();
+          /* محمد ألغى صور الوصفات — مفيش تحميل صور خالص */
           if (c === 'prescriptions') {
-            view[c].forEach(function (r) {
-              if (!r.image && (r.has_image || r.has_image === 1)) {
-                r.image = (window.__API_BASE__ || '') + '/api/rx-image?order_no=' + encodeURIComponent(r.order_no);
-              }
-            });
+            view[c].forEach(function (r) { if (r) r.image = ''; });
           }
         }
       });
@@ -95,6 +92,11 @@
     if (coll === 'orders') return DA.op('orders.write', { order: doc });
     if (coll === 'returns') return DA.op('returns.write', { ret: doc });
     if (coll === 'staff') return DA.op('staff.write', { staff: doc });
+    if (coll === 'customers') return DA.op('customers.write', { customer: doc });
+    if (coll === 'deficits') return DA.op('deficits.write', { deficit: doc });
+    /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
+       (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */
+    if (coll === 'prescriptions') return null;
     return null;
   }
 

@@ -43,17 +43,19 @@ PHARM_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || wind
                " console.log('[store] API mode (pharmacist)'); return; }\n  ")
 
 # قرارات محمد (٢٤ ديسمبر): مفيش موظفين ومفيش بيع آجل
-DROP_SCRIPTS = ('src/creditpay.js', 'src/userpick.js', 'src/accounts.js')
+DROP_SCRIPTS = ('src/creditpay.js', 'src/userpick.js', 'src/accounts.js', 'src/rxview.js')
 # بصمة جوه كل سكربت — بتستخدم لو الملف نفسه مش موجود في الريبو
 DROP_SIGNATURES = {
     'src/creditpay.js': 'POSCreditPay',
     'src/userpick.js': 'posUserModal',
     'src/accounts.js': 'posAccCard',
+    'src/rxview.js': 'posRxCard',
 }
 MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n'
-                 + '<script>\n' + rd('src/password.js') + '\n</script>\n')
+                 + '<script>\n' + rd('src/password.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/reportkpi.js') + '\n</script>\n')
 
 
 def strip_scripts(html, dst_html):
@@ -96,6 +98,8 @@ def build(src_html, dst_html):
     # سكربتات المدير الجديدة (إخفاء شاشة الصلاحيات + سجل العمليات)
     if dst_html == 'index.html':
         html = html.replace('</head>', MANAGER_EXTRA + '</head>', 1)
+    if dst_html == 'pharmacist.html':
+        html = html.replace('</head>', '<script>\n' + rd('src/pharmacist-rules.js') + '\n</script>\n</head>', 1)
     if dst_html == 'cashier.html':
         html = html.replace('</head>', '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/cashier-rules.js') + '\n</script>\n</head>', 1)

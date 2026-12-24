@@ -31,6 +31,62 @@
     return a ? a.getAttribute('data-rep') : 'sales';
   }
 
+  /* حساب واحد للأرباح والمبيعات — بيستخدمه التاب والـKPI بتاع شاشة محمد */
+  function stats(from, to, branch) {
+    var d = db();
+    function lineVal(l) { return num(l.line_total != null ? l.line_total : num(l.qty) * num(l.unit_price)); }
+    function lineCost(l, code) { return num(l.unit_cost != null ? l.unit_cost : itemCost(code)); }
+    function pass(row) {
+      var at = String(row.created_at || '').slice(0, 10);
+      if (from && at < from) return false;
+      if (to && at > to) return false;
+      if (branch && String(row.branch_id) !== String(branch)) return false;
+      return true;
+    }
+    var map = {}, sales = 0, invCount = 0;
+    (d.invoices || []).filter(pass).forEach(function (i) {
+      invCount++;
+      sales += num(i.total);
+      var lines = i.lines || [];
+      var sub = lines.reduce(function (a, l) { return a + lineVal(l); }, 0);
+      var disc = num(i.discount);
+      lines.forEach(function (l) {
+        var k = String(l.item_code);
+        var val = lineVal(l);
+        var share = sub > 0 ? (val / sub) * disc : 0;
+        map[k] = map[k] || { code: k, qty: 0, val: 0, cost: 0, retQty: 0, retVal: 0 };
+        map[k].qty += num(l.qty);
+        map[k].val += (val - share);
+        map[k].cost += num(l.qty) * lineCost(l, k);
+      });
+    });
+    var retTotal = 0;
+    (d.returns || []).filter(pass).forEach(function (r) {
+      retTotal += num(r.total);
+      (r.lines || []).forEach(function (l) {
+        var k = String(l.item_code);
+        if (!map[k]) return;
+        map[k].retQty += num(l.qty);
+        map[k].retVal += num(l.qty) * num(l.price);
+      });
+    });
+    var arr = Object.keys(map).map(function (k) { return map[k]; }).map(function (m) {
+      var netQty = +(m.qty - m.retQty).toFixed(4);
+      var unitCost = m.qty > 0 ? (m.cost / m.qty) : itemCost(m.code);
+      var netVal = +(m.val - m.retVal).toFixed(2);
+      var netCost = +(netQty * unitCost).toFixed(2);
+      return { code: m.code, qty: netQty, val: netVal, cost: netCost, profit: +(netVal - netCost).toFixed(2) };
+    }).filter(function (m) { return m.qty !== 0 || m.val !== 0; })
+      .sort(function (a, b) { return b.val - a.val; });
+    var profit = arr.reduce(function (a, r) { return a + r.profit; }, 0);
+    return { arr: arr, sales: +sales.toFixed(2), invoices: invCount, returns: +retTotal.toFixed(2), profit: +profit.toFixed(2) };
+  }
+
+  window.POSProfit = {
+    stats: function (from, to, branch) { return stats(from || '', to || '', branch || ''); },
+    today: function () { var t = today(); return stats(t, t, ''); }
+  };
+
   function build() {
     var t = type(), d = db(), head = [], rows = [], totals = null;
     if (t === 'sales') {
@@ -48,39 +104,12 @@
          - المبيعات = مجموع سطور الفاتورة ناقص الخصم (الخصم بيتوزع على السطور بنسبة قيمتها)
          - التكلفة = تكلفة وقت البيع لو الفاتورة محفوظة بيها (unit_cost)، وإلا سعر الشراء الحالي
          - المرتجعات بتتخصم كمية وقيمة وتكلفة */
-      var map = {};
-      function lineVal(l) { return num(l.line_total != null ? l.line_total : num(l.qty) * num(l.unit_price)); }
-      function lineCost(l, code) { return num(l.unit_cost != null ? l.unit_cost : itemCost(code)); }
-      (d.invoices || []).filter(inRange).forEach(function (i) {
-        var lines = i.lines || [];
-        var sub = lines.reduce(function (a, l) { return a + lineVal(l); }, 0);
-        var disc = num(i.discount);
-        lines.forEach(function (l) {
-          var k = String(l.item_code);
-          var val = lineVal(l);
-          var share = sub > 0 ? (val / sub) * disc : 0;
-          map[k] = map[k] || { code: k, qty: 0, val: 0, cost: 0, retQty: 0, retVal: 0 };
-          map[k].qty += num(l.qty);
-          map[k].val += (val - share);
-          map[k].cost += num(l.qty) * lineCost(l, k);
-        });
-      });
-      (d.returns || []).filter(inRange).forEach(function (r) {
-        (r.lines || []).forEach(function (l) {
-          var k = String(l.item_code);
-          if (!map[k]) return;
-          map[k].retQty += num(l.qty);
-          map[k].retVal += num(l.qty) * num(l.price);
-        });
-      });
-      var arr = Object.keys(map).map(function (k) { return map[k]; }).map(function (m) {
-        var netQty = +(m.qty - m.retQty).toFixed(4);
-        var unitCost = m.qty > 0 ? (m.cost / m.qty) : itemCost(m.code);
-        var netVal = +(m.val - m.retVal).toFixed(2);
-        var netCost = +(netQty * unitCost).toFixed(2);
-        return { code: m.code, qty: netQty, val: netVal, cost: netCost, profit: +(netVal - netCost).toFixed(2) };
-      }).filter(function (m) { return m.qty !== 0 || m.val !== 0; })
-        .sort(function (a, b) { return b.val - a.val; });
+      var res = stats(
+        ($('posRepFrom') || {}).value || '',
+        ($('posRepTo') || {}).value || '',
+        ($('posRepBranch') || {}).value || ''
+      );
+      var arr = res.arr;
       if (t === 'items') {
         head = ['الصنف', 'الكود', 'الكمية', 'القيمة'];
         arr.forEach(function (r) { rows.push([itemName(r.code), r.code, money(r.qty), money(r.val)]); });
@@ -90,9 +119,7 @@
         arr.forEach(function (r) {
           rows.push([itemName(r.code), r.code, money(r.qty), money(r.val), money(r.cost), money(r.profit), r.val ? ((r.profit / r.val) * 100).toFixed(1) : '0']);
         });
-        var pv = arr.reduce(function (a, r) { return a + r.profit; }, 0);
-        var tv = arr.reduce(function (a, r) { return a + r.val; }, 0);
-        totals = [['إجمالي الربح', money(pv)], ['إجمالي المبيعات', money(tv)]];
+        totals = [['إجمالي الربح', money(res.profit)], ['إجمالي المبيعات', money(arr.reduce(function (a, r) { return a + r.val; }, 0))]];
       }
     } else if (t === 'returns') {
       var rl = (d.returns || []).filter(inRange);

@@ -212,12 +212,9 @@
           view.meta = m;
         } else {
           view[c] = (data[c] || []).slice();
+          /* محمد ألغى صور الوصفات — مفيش تحميل صور خالص */
           if (c === 'prescriptions') {
-            view[c].forEach(function (r) {
-              if (!r.image && (r.has_image || r.has_image === 1)) {
-                r.image = (window.__API_BASE__ || '') + '/api/rx-image?order_no=' + encodeURIComponent(r.order_no);
-              }
-            });
+            view[c].forEach(function (r) { if (r) r.image = ''; });
           }
         }
       });
@@ -248,6 +245,11 @@
     if (coll === 'orders') return DA.op('orders.write', { order: doc });
     if (coll === 'returns') return DA.op('returns.write', { ret: doc });
     if (coll === 'staff') return DA.op('staff.write', { staff: doc });
+    if (coll === 'customers') return DA.op('customers.write', { customer: doc });
+    if (coll === 'deficits') return DA.op('deficits.write', { deficit: doc });
+    /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
+       (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */
+    if (coll === 'prescriptions') return null;
     return null;
   }
 
@@ -1112,6 +1114,75 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
+})();
+
+</script>
+<script>
+/* =====================================================================
+   أرقام شاشة التقارير بتاعة محمد (المبيعات / الفواتير / الربح)
+   الشكل زي ما هو بالحرف — الرقم بس بيبقى صح:
+   - بعد الخصم والمرتجعات وتكلفة وقت البيع
+   - ويحترم فلتر التاريخ اللي في الشاشة
+   ===================================================================== */
+(function () {
+  'use strict';
+  if (window.__DATA_MODE__ !== 'api') return;
+
+  function $(id) { return document.getElementById(id); }
+  function money(n) { return (Number(n) || 0).toFixed(2); }
+
+  function refresh() {
+    if (!window.POSProfit) return;
+    var from = ($('repFrom') || {}).value || '';
+    var to = ($('repTo') || {}).value || '';
+    var s;
+    try { s = window.POSProfit.stats(from, to, ''); } catch (e) { return; }
+
+    var p = $('repProfit'); if (p) p.textContent = money(s.profit);
+    var v = $('repSales'); if (v) v.textContent = money(s.sales);
+    var n = $('repInvs'); if (n) n.textContent = String(s.invoices);
+  }
+
+  /* نلف renderAll بتاعة محمد عشان الأرقام تتصلح بعد كل رسم */
+  function wrap() {
+    if (typeof window.renderAll !== 'function' || window.renderAll.__kpiWrapped) return !!window.renderAll;
+    var orig = window.renderAll;
+    var wrapped = function () {
+      var r;
+      try { r = orig.apply(this, arguments); } catch (e) { r = undefined; }
+      try { refresh(); } catch (e2) {}
+      return r;
+    };
+    wrapped.__kpiWrapped = true;
+    window.renderAll = wrapped;
+    return true;
+  }
+
+  function wire() {
+    var ok = wrap();
+    ['repFrom', 'repTo'].forEach(function (id) {
+      var el = $(id);
+      if (el && !el.__kpiWired) {
+        el.__kpiWired = true;
+        el.addEventListener('change', function () { setTimeout(refresh, 50); });
+        el.addEventListener('input', function () { setTimeout(refresh, 50); });
+      }
+    });
+    if (window.Store && Store.subscribe && !window.__kpiSub) {
+      window.__kpiSub = true;
+      try { Store.subscribe(function () { setTimeout(refresh, 120); }); } catch (e) {}
+    }
+    return ok;
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (wire() || tries > 60) clearInterval(iv);
+  }, 400);
+  setTimeout(refresh, 2000);
+  setTimeout(refresh, 5000);
 })();
 
 </script>
@@ -2635,99 +2706,6 @@ window.__FIREBASE_CONFIG__ = {
 </script>
 <script>
 /* =====================================================================
-   عرض صورة الوصفة في تفاصيل الطلب (المدير) — مقيّد بالصلاحية
-   الوصفة بقت في مجموعة مستقلة: prescriptions/rx-<order_no>
-   ===================================================================== */
-(function () {
-  'use strict';
-  var BOX = 'posRxCard';
-
-  function orders() {
-    try { var d = window.Store && Store.read ? Store.read() : null; return (d && d.orders) || []; } catch (e) { return []; }
-  }
-  function currentNo() {
-    var el = document.querySelector('#orderDetailBox .card-title span');
-    if (!el) return 0;
-    var m = /(\d+)/.exec(el.textContent || '');
-    return m ? Number(m[1]) : 0;
-  }
-  function hasRx(no) {
-    var o = orders().filter(function (x) { return Number(x.order_no) === Number(no); })[0];
-    return !!(o && o.has_rx);
-  }
-  function modal(html) {
-    var old = document.getElementById('posRxModal');
-    if (old) old.remove();
-    var m = document.createElement('div');
-    m.id = 'posRxModal';
-    m.style.cssText = 'position:fixed;inset:0;background:rgba(4,10,22,.78);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
-    m.addEventListener('click', function (e) { if (e.target === m) m.remove(); });
-    var c = document.createElement('div');
-    c.style.cssText = 'background:#fff;border-radius:14px;padding:12px;max-width:92vw;max-height:88vh;overflow:auto;';
-    c.innerHTML = html;
-    m.appendChild(c);
-    document.body.appendChild(m);
-    return m;
-  }
-
-  function open(no) {
-    if (window.POSPerms && !POSPerms.can('rx_view')) {
-      if (window.POSUser && POSUser.logBlocked) POSUser.logBlocked('عرض صورة الوصفة', 'طلب #' + no);
-      else alert('مش مسموح لك بعرض صورة الوصفة.');
-      return;
-    }
-    var loading = modal('<div style="font-size:13px;font-weight:800;">بجيب الوصفة…</div>');
-    try {
-      window.Store.db.collection('prescriptions').doc('rx-' + no).get().then(function (snap) {
-        loading.remove();
-        if (!snap.exists || !snap.data().image) { modal('<div style="font-size:13px;font-weight:800;">مفيش صورة وصفة محفوظة للطلب #' + no + '.</div>'); return; }
-        var d = snap.data();
-        modal('<div style="font-size:13px;font-weight:800;margin-bottom:8px;">وصفة الطلب #' + no + (d.note ? ' — ' + d.note : '') + '</div>' +
-          '<img src="' + d.image + '" style="max-width:80vw;max-height:70vh;border-radius:10px;border:1px solid #ddd;" />' +
-          '<div style="margin-top:8px;"><button type="button" class="btn-main btn-outline" onclick="document.getElementById(\'posRxModal\').remove()">إغلاق</button></div>');
-      }).catch(function (e) {
-        loading.remove();
-        modal('<div style="font-size:13px;font-weight:800;color:#B42318;">تعذر جلب الوصفة: ' + ((e && e.code) || 'خطأ') + '</div>');
-      });
-    } catch (e) {
-      loading.remove();
-      modal('<div style="font-size:13px;font-weight:800;color:#B42318;">تعذر جلب الوصفة.</div>');
-    }
-  }
-
-  function ensure() {
-    var box = document.getElementById('orderDetailBox');
-    if (!box) return;
-    var no = currentNo();
-    if (!no || !hasRx(no)) {
-      var old = document.getElementById(BOX);
-      if (old) old.remove();
-      return;
-    }
-    if (document.getElementById(BOX)) return;
-    var card = document.createElement('div');
-    card.className = 'card';
-    card.id = BOX;
-    card.innerHTML = '<div class="card-title"><span>صورة الوصفة</span></div>' +
-      '<div style="font-size:11.5px;font-weight:700;color:#555;margin-bottom:6px;">الوصفة متاحة للمدير والصيدلي فقط.</div>';
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn-main btn-navy';
-    b.style.cssText = 'width:100%;';
-    b.id = 'posRxOpen';
-    b.textContent = '📄 عرض صورة الوصفة';
-    b.addEventListener('click', function () { open(no); });
-    card.appendChild(b);
-    box.appendChild(card);
-  }
-
-  window.POSRx = { open: open, ensure: ensure };
-  setInterval(ensure, 900);
-})();
-
-</script>
-<script>
-/* =====================================================================
    استيراد الأصناف من ملف CSV — شاشة المدير (المخزون)
    إضافة فقط بكلاسات محمد — مفيش تعديل على التصميم.
    الأعمدة المتوقعة (أي ترتيب، بالاسم في أول صف):
@@ -3091,6 +3069,13 @@ window.__FIREBASE_CONFIG__ = {
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
   function nextOrderNo() {
+    /* وضع API: الرقم من meta + أكبر طلب موجود، والسيرفر بيقدّم العدّاد بنفسه */
+    if (window.__DATA_MODE__ === 'api') {
+      var d = db() || {};
+      var floor = (d.orders || []).reduce(function (m, o) { return Math.max(m, Number(o.order_no) || 0); }, 1046) + 1;
+      var seq = Math.max(floor, Number(((d.meta || {}).next_order_seq) || 0));
+      return Promise.resolve(seq);
+    }
     var metaRef = Store.db.collection('meta').doc('app');
     var floor = (db().orders || []).reduce(function (m, o) { return Math.max(m, Number(o.order_no) || 0); }, 1046) + 1;
     return Store.db.runTransaction(function (tx) {
@@ -3151,9 +3136,11 @@ window.__FIREBASE_CONFIG__ = {
           '<div style="display:flex;gap:8px;align-items:center;margin-top:6px;"><input class="fld-input" id="moQty" type="number" min="1" value="1" style="width:90px;" />' +
           '<button type="button" class="btn-main btn-outline" id="moAdd" style="flex:1;">أضف للطلب</button></div>' +
           '<div id="moLines" style="margin-top:8px;"></div>'
-        : '<label class="fld-label">صورة الوصفة</label><input type="file" accept="image/*" id="moRxFile" class="fld-input" />' +
-          '<div id="moRxPrev" style="margin-top:8px;"></div>' +
-          '<label class="fld-label">ملاحظة</label><input class="fld-input" id="moRxNote" placeholder="ملاحظة للصيدلي (اختياري)" />') +
+        : ((window.__DATA_MODE__ === 'api')
+            ? '<label class="fld-label">ملاحظة</label><input class="fld-input" id="moRxNote" placeholder="ملاحظة للصيدلي (اختياري)" />'
+            : '<label class="fld-label">صورة الوصفة</label><input type="file" accept="image/*" id="moRxFile" class="fld-input" />' +
+              '<div id="moRxPrev" style="margin-top:8px;"></div>' +
+              '<label class="fld-label">ملاحظة</label><input class="fld-input" id="moRxNote" placeholder="ملاحظة للصيدلي (اختياري)" />')) +
       '<div id="moErr" style="color:#B42318;font-size:12px;font-weight:800;margin-top:8px;min-height:16px;"></div>' +
       '<div style="display:flex;gap:8px;margin-top:10px;">' +
       '<button type="button" class="btn-main btn-green" id="moSave" style="flex:1;">حفظ ' + (k === 'rx' ? 'الوصفة' : 'الطلب') + '</button>' +
@@ -3174,7 +3161,8 @@ window.__FIREBASE_CONFIG__ = {
       });
       renderLines();
     } else {
-      $('moRxFile').addEventListener('change', function () {
+      var rxFileEl = $('moRxFile');
+      if (rxFileEl) rxFileEl.addEventListener('change', function () {
         var f = this.files && this.files[0]; if (!f) return;
         var fr = new FileReader();
         fr.onload = function () {
@@ -3195,7 +3183,6 @@ window.__FIREBASE_CONFIG__ = {
     var err = $('moErr');
     if (!name) { err.textContent = 'اكتب اسم العميل'; return; }
     if (kind === 'order' && !lines.length) { err.textContent = 'ضيف صنف واحد على الأقل'; return; }
-    if (kind === 'rx' && !rxData) { err.textContent = 'اختار صورة الوصفة'; return; }
     var total = lines.reduce(function (a, l) { return a + l.price * l.qty; }, 0);
     $('moSave').disabled = true;
     err.textContent = 'بيسجّل…';
@@ -3211,6 +3198,27 @@ window.__FIREBASE_CONFIG__ = {
         source: 'manual', created_by: (window.POSUser && POSUser.activeId()) || '',
         created_at: now, updated_at: now, cancel_reason: ''
       };
+      /* وضع API: الطلب والوصفة في نداء واحد — الوركر بيحفظ الوصفة مع الطلب */
+      if (window.__DATA_MODE__ === 'api' && window.Store && Store.op) {
+        var payload = { order: order };
+        /* محمد ألغى صور الوصفات: الوصفة بتتسجل كطلب عادي بالملاحظة بس */
+        if (kind === 'rx' && order.rx_note) {
+          payload.rx = { note: order.rx_note, image: '', customer_uid: '', source: 'manual' };
+        }
+        return Promise.resolve(Store.op('orders.write', payload)).then(function (r) {
+          if (r && r.ok === false) throw new Error(r.error || 'مرفوض');
+          return Store.op('notifications.write', {
+            notification: {
+              title: (kind === 'rx' ? 'وصفة جديدة #' : 'طلب جديد #') + no,
+              reason: 'تسجيل يدوي — ' + name,
+              type: kind === 'rx' ? 'rx' : 'order', branch_id: branch
+            }
+          }).catch(function () {});
+        }).then(function () {
+          return (Store.reload ? Promise.resolve(Store.reload()) : Promise.resolve());
+        });
+      }
+
       var chain = Promise.resolve();
       if (kind === 'rx') {
         chain = Store.db.collection('prescriptions').doc('rx-' + no).set({
@@ -4306,6 +4314,62 @@ window.__FIREBASE_CONFIG__ = {
     return a ? a.getAttribute('data-rep') : 'sales';
   }
 
+  /* حساب واحد للأرباح والمبيعات — بيستخدمه التاب والـKPI بتاع شاشة محمد */
+  function stats(from, to, branch) {
+    var d = db();
+    function lineVal(l) { return num(l.line_total != null ? l.line_total : num(l.qty) * num(l.unit_price)); }
+    function lineCost(l, code) { return num(l.unit_cost != null ? l.unit_cost : itemCost(code)); }
+    function pass(row) {
+      var at = String(row.created_at || '').slice(0, 10);
+      if (from && at < from) return false;
+      if (to && at > to) return false;
+      if (branch && String(row.branch_id) !== String(branch)) return false;
+      return true;
+    }
+    var map = {}, sales = 0, invCount = 0;
+    (d.invoices || []).filter(pass).forEach(function (i) {
+      invCount++;
+      sales += num(i.total);
+      var lines = i.lines || [];
+      var sub = lines.reduce(function (a, l) { return a + lineVal(l); }, 0);
+      var disc = num(i.discount);
+      lines.forEach(function (l) {
+        var k = String(l.item_code);
+        var val = lineVal(l);
+        var share = sub > 0 ? (val / sub) * disc : 0;
+        map[k] = map[k] || { code: k, qty: 0, val: 0, cost: 0, retQty: 0, retVal: 0 };
+        map[k].qty += num(l.qty);
+        map[k].val += (val - share);
+        map[k].cost += num(l.qty) * lineCost(l, k);
+      });
+    });
+    var retTotal = 0;
+    (d.returns || []).filter(pass).forEach(function (r) {
+      retTotal += num(r.total);
+      (r.lines || []).forEach(function (l) {
+        var k = String(l.item_code);
+        if (!map[k]) return;
+        map[k].retQty += num(l.qty);
+        map[k].retVal += num(l.qty) * num(l.price);
+      });
+    });
+    var arr = Object.keys(map).map(function (k) { return map[k]; }).map(function (m) {
+      var netQty = +(m.qty - m.retQty).toFixed(4);
+      var unitCost = m.qty > 0 ? (m.cost / m.qty) : itemCost(m.code);
+      var netVal = +(m.val - m.retVal).toFixed(2);
+      var netCost = +(netQty * unitCost).toFixed(2);
+      return { code: m.code, qty: netQty, val: netVal, cost: netCost, profit: +(netVal - netCost).toFixed(2) };
+    }).filter(function (m) { return m.qty !== 0 || m.val !== 0; })
+      .sort(function (a, b) { return b.val - a.val; });
+    var profit = arr.reduce(function (a, r) { return a + r.profit; }, 0);
+    return { arr: arr, sales: +sales.toFixed(2), invoices: invCount, returns: +retTotal.toFixed(2), profit: +profit.toFixed(2) };
+  }
+
+  window.POSProfit = {
+    stats: function (from, to, branch) { return stats(from || '', to || '', branch || ''); },
+    today: function () { var t = today(); return stats(t, t, ''); }
+  };
+
   function build() {
     var t = type(), d = db(), head = [], rows = [], totals = null;
     if (t === 'sales') {
@@ -4323,39 +4387,12 @@ window.__FIREBASE_CONFIG__ = {
          - المبيعات = مجموع سطور الفاتورة ناقص الخصم (الخصم بيتوزع على السطور بنسبة قيمتها)
          - التكلفة = تكلفة وقت البيع لو الفاتورة محفوظة بيها (unit_cost)، وإلا سعر الشراء الحالي
          - المرتجعات بتتخصم كمية وقيمة وتكلفة */
-      var map = {};
-      function lineVal(l) { return num(l.line_total != null ? l.line_total : num(l.qty) * num(l.unit_price)); }
-      function lineCost(l, code) { return num(l.unit_cost != null ? l.unit_cost : itemCost(code)); }
-      (d.invoices || []).filter(inRange).forEach(function (i) {
-        var lines = i.lines || [];
-        var sub = lines.reduce(function (a, l) { return a + lineVal(l); }, 0);
-        var disc = num(i.discount);
-        lines.forEach(function (l) {
-          var k = String(l.item_code);
-          var val = lineVal(l);
-          var share = sub > 0 ? (val / sub) * disc : 0;
-          map[k] = map[k] || { code: k, qty: 0, val: 0, cost: 0, retQty: 0, retVal: 0 };
-          map[k].qty += num(l.qty);
-          map[k].val += (val - share);
-          map[k].cost += num(l.qty) * lineCost(l, k);
-        });
-      });
-      (d.returns || []).filter(inRange).forEach(function (r) {
-        (r.lines || []).forEach(function (l) {
-          var k = String(l.item_code);
-          if (!map[k]) return;
-          map[k].retQty += num(l.qty);
-          map[k].retVal += num(l.qty) * num(l.price);
-        });
-      });
-      var arr = Object.keys(map).map(function (k) { return map[k]; }).map(function (m) {
-        var netQty = +(m.qty - m.retQty).toFixed(4);
-        var unitCost = m.qty > 0 ? (m.cost / m.qty) : itemCost(m.code);
-        var netVal = +(m.val - m.retVal).toFixed(2);
-        var netCost = +(netQty * unitCost).toFixed(2);
-        return { code: m.code, qty: netQty, val: netVal, cost: netCost, profit: +(netVal - netCost).toFixed(2) };
-      }).filter(function (m) { return m.qty !== 0 || m.val !== 0; })
-        .sort(function (a, b) { return b.val - a.val; });
+      var res = stats(
+        ($('posRepFrom') || {}).value || '',
+        ($('posRepTo') || {}).value || '',
+        ($('posRepBranch') || {}).value || ''
+      );
+      var arr = res.arr;
       if (t === 'items') {
         head = ['الصنف', 'الكود', 'الكمية', 'القيمة'];
         arr.forEach(function (r) { rows.push([itemName(r.code), r.code, money(r.qty), money(r.val)]); });
@@ -4365,9 +4402,7 @@ window.__FIREBASE_CONFIG__ = {
         arr.forEach(function (r) {
           rows.push([itemName(r.code), r.code, money(r.qty), money(r.val), money(r.cost), money(r.profit), r.val ? ((r.profit / r.val) * 100).toFixed(1) : '0']);
         });
-        var pv = arr.reduce(function (a, r) { return a + r.profit; }, 0);
-        var tv = arr.reduce(function (a, r) { return a + r.val; }, 0);
-        totals = [['إجمالي الربح', money(pv)], ['إجمالي المبيعات', money(tv)]];
+        totals = [['إجمالي الربح', money(res.profit)], ['إجمالي المبيعات', money(arr.reduce(function (a, r) { return a + r.val; }, 0))]];
       }
     } else if (t === 'returns') {
       var rl = (d.returns || []).filter(inRange);
