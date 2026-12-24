@@ -382,7 +382,9 @@ window.__FIREBASE_CONFIG__ = {
       } else { zx(); }
       function zx() {
         if (!readerLocal) { busy = false; return; }
-        readerLocal.decodeFromImageElement(cv).then(function (res) {
+        var url;
+        try { url = cv.toDataURL('image/jpeg', 0.92); } catch (e) { busy = false; return; }
+        readerLocal.decodeFromImageUrl(url).then(function (res) {
           finish(res && res.text ? res.text : null);
         }).catch(function () { busy = false; });
       }
