@@ -486,7 +486,7 @@ window.__FIREBASE_CONFIG__ = {
     var st = STATUS[o.status] || STATUS[1];
     var lines = (o.lines || []).map(function (l) {
       var free = freeQty(l.item_code);
-      return '<div class="kv"><span>' + esc(itemName(l.item_code)) + ' × ' + l.qty + '</span><b>' + money(l.price * l.qty) +
+      return '<div class="kv"><span>' + esc(itemName(l.item_code)) + '</span><b>' + money(l.price) + ' × ' + l.qty + ' = ' + money(l.price * l.qty) +
         ' <span class="badge ' + (free >= l.qty ? 'b-ok' : 'b-no') + '">رصيد ' + free + '</span></b></div>';
     }).join('') || '<div class="kv"><span>وصفة بدون أصناف</span><b>—</b></div>';
     $('pane').innerHTML =
@@ -505,10 +505,16 @@ window.__FIREBASE_CONFIG__ = {
         '<div class="row2" style="margin-top:14px">' +
         '<button class="btn" id="btnAccept">قبول وتجهيز (يحجز الرصيد)</button>' +
         '<button class="btn ghost" id="btnReject">رفض</button></div>' +
-        '<input class="fld" id="rejectWhy" placeholder="سبب الرفض (مطلوب لو رفضت)" />'
+        '<input class="fld" id="rejectWhy" placeholder="سبب الرفض (مطلوب لو رفضت)" />' +
+        '<div class="sec-title" style="font-family:\'Noto Kufi Arabic\';font-size:13px;margin:16px 0 6px">اقتراح بديل</div>' +
+        '<div class="note">الاقتراح بيروح للعميل يوافق أو يرفض. لو وافق يتحول الطلب «معدّل» ويتجهز بالسعر الجديد.</div>' +
+        '<select class="fld" id="subItem">' + subOptions(o) + '</select>' +
+        '<input class="fld" id="subNote" placeholder="سبب الاقتراح (مثال: نفس المادة الفعالة وأرخص)" />' +
+        '<button class="btn gold" id="btnSuggest">اقتراح البديل للعميل</button>'
         : '<div class="note" style="margin-top:12px">الطلب اتحدد — ' + st.label + '. مفيش إجراءات متاحة.</div>');
     if ($('btnAccept')) $('btnAccept').onclick = accept;
     if ($('btnReject')) $('btnReject').onclick = reject;
+    if ($('btnSuggest')) $('btnSuggest').onclick = function () { suggest(o); };
   }
 
   function stockDocId(r) {
@@ -551,6 +557,43 @@ window.__FIREBASE_CONFIG__ = {
     return Promise.all(jobs.map(function (j) {
       return Store.db.collection('stock').doc(j.id).update({ reserved: j.reserved });
     }));
+  }
+
+  function subOptions(o) {
+    var used = (o.lines || []).map(function (l) { return String(l.item_code); });
+    var items = (db().items || []).filter(function (it) { return used.indexOf(String(it.item_code)) < 0; });
+    return items.map(function (it) {
+      var free = freeQty(it.item_code);
+      return '<option value="' + esc(it.item_code) + '">' + esc(it.name_ar || it.item_code) + ' — ' + money(it.sell_price) + (free > 0 ? ' (رصيد ' + free + ')' : ' (غير متوفر)') + '</option>';
+    }).join('') || '<option value="">مفيش أصناف بديلة</option>';
+  }
+  function suggest(o) {
+    var code = $('subItem').value;
+    if (!code) { alert('اختار الصنف البديل'); return; }
+    var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+    if (!it) return;
+    var fromLine = (o.lines || [])[0] || {};
+    var fromIt = (db().items || []).filter(function (x) { return String(x.item_code) === String(fromLine.item_code); })[0];
+    var now = new Date().toISOString();
+    var sg = {
+      from_code: String(fromLine.item_code || ''), from_name: fromIt ? fromIt.name_ar : String(fromLine.item_code || ''),
+      from_price: Number(fromLine.price || 0),
+      to_code: String(code), to_name: it.name_ar || code, to_price: Number(it.sell_price || 0),
+      price_diff: (Number(it.sell_price || 0) - Number(fromLine.price || 0)) * Number(fromLine.qty || 1),
+      note: ($('subNote').value || '').trim(), by: 'صيدلي', at: now
+    };
+    $('btnSuggest').disabled = true;
+    updateOrder(o.order_no, { status: 8, suggest: sg, suggest_state: 'pending', updated_at: now })
+      .then(function () {
+        return Store.db.collection('notifications').doc('n-' + o.order_no + '-s').set({
+          id: 'n-' + o.order_no + '-s', type: 'order', order_no: Number(o.order_no), branch_id: 1,
+          title: 'اقتراح بديل على طلب #' + o.order_no, body: sg.from_name + ' ← ' + sg.to_name + ' بفرق ' + money(sg.price_diff),
+          created_at: now, read: false
+        }).catch(function () {});
+      })
+      .then(function () { selected = null; renderList(); renderPane(); })
+      .catch(function (e) { alert('تعذر الاقتراح: ' + ((e && e.code) || 'خطأ')); })
+      .then(function () { if ($('btnSuggest')) $('btnSuggest').disabled = false; });
   }
 
   function accept() {

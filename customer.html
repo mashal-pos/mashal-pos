@@ -697,7 +697,7 @@ window.__FIREBASE_CONFIG__ = {
     $('btnToCheckout').disabled = false;
     $('cartList').innerHTML = cart.map(function (l, i) {
       return '<div class="prow"><div class="ph">💊</div><div class="meta"><div class="nm">' + esc(l.ar) + '</div>' +
-        '<div class="sub">' + money(l.price) + ' × ' + l.qty + '</div></div>' +
+        '<div class="sub">' + money(l.price) + ' × ' + l.qty + ' = ' + money(l.price * l.qty) + '</div></div>' +
         '<div class="qty"><button data-cm="' + i + '">−</button><span>' + l.qty + '</span><button data-cp="' + i + '">+</button></div></div>';
     }).join('');
     $('cartSummary').innerHTML =
@@ -711,7 +711,7 @@ window.__FIREBASE_CONFIG__ = {
     if (!cart.length) { go('s-cart'); return; }
     $('ckName').value = me.name || ''; $('ckPhone').value = me.phone || ''; $('ckAddr').value = me.address || '';
     $('ckSummary').innerHTML = '<h3>ملخص الطلب</h3>' + cart.map(function (l) {
-      return '<div class="kv"><span>' + esc(l.ar) + ' × ' + l.qty + '</span><b>' + money(l.price * l.qty) + '</b></div>';
+      return '<div class="kv"><span>' + esc(l.ar) + '</span><b>' + money(l.price) + ' × ' + l.qty + ' = ' + money(l.price * l.qty) + '</b></div>';
     }).join('') + '<div class="kv"><span>الإجمالي</span><b>' + money(cartTotal()) + '</b></div>';
     $('ckErr').textContent = '';
   }
@@ -802,8 +802,75 @@ window.__FIREBASE_CONFIG__ = {
       '<div class="kv"><span>الاستلام</span><b>' + (live.mode === 'delivery' ? 'توصيل' : live.mode === 'rx' ? 'وصفة' : 'من الفرع') + '</b></div>' +
       '<div class="kv"><span>وقت الطلب</span><b>' + esc(String(live.created_at || '').slice(11, 16)) + '</b></div>' +
       (live.cancel_reason ? '<div class="note" style="margin-top:10px">سبب الإلغاء: ' + esc(live.cancel_reason) + '</div>' : '') +
+      (Number(live.status) === 8 && live.suggest ? suggestionCard(live) : '') +
       '<button class="btn ghost" id="btnCallBranch" style="margin-top:12px">اتصل بالفرع</button>';
     if ($('btnCallBranch')) $('btnCallBranch').onclick = function () { alert('رقم الفرع هيتضاف بعد ما محمد يأكده.'); };
+    bindSuggestion(live);
+  }
+
+  /* ---------- اقتراح البديل: العميل يوافق أو يرفض ---------- */
+  function suggestionCard(o) {
+    var sg = o.suggest || {};
+    var diff = Number(sg.price_diff || 0);
+    return '<div class="card" style="margin-top:12px;border-color:#E7D5AC;background:#FFFDF7">' +
+      '<h3>اقتراح من الصيدلي</h3>' +
+      '<div class="kv"><span>بدل</span><b>' + esc(sg.from_name || '') + '</b></div>' +
+      '<div class="kv"><span>البديل</span><b>' + esc(sg.to_name || '') + ' — ' + money(sg.to_price) + '</b></div>' +
+      (sg.note ? '<div class="note" style="margin-top:8px">' + esc(sg.note) + '</div>' : '') +
+      '<div class="kv"><span>فرق السعر</span><b>' + (diff >= 0 ? '+' : '') + money(diff) + '</b></div>' +
+      '<div style="display:flex;gap:10px;margin-top:12px">' +
+      '<button class="btn" id="btnOkSub" style="flex:1">موافق على البديل</button>' +
+      '<button class="btn ghost" id="btnNoSub" style="flex:1">مش موافق</button></div></div>';
+  }
+  function bindSuggestion(o) {
+    if ($('btnOkSub')) $('btnOkSub').onclick = function () { resolveSuggest(o, true); };
+    if ($('btnNoSub')) $('btnNoSub').onclick = function () { resolveSuggest(o, false); };
+  }
+  function stockDocId(r) { return r.id || (String(r.item_code) + '__' + Number(r.branch_id) + '__' + String(r.batch_no || '')); }
+  function reserveFor(code, qty) {
+    var left = Number(qty) || 0, jobs = [];
+    (db().stock || []).filter(function (s) { return String(s.item_code) === String(code) && Number(s.branch_id) === 1; })
+      .sort(function (a, b) { return String(a.expiry_date || '').localeCompare(String(b.expiry_date || '')); })
+      .forEach(function (r) {
+        if (left <= 0) return;
+        var free = Number(r.qty || 0) - Number(r.reserved || 0), take = Math.min(free, left);
+        if (take > 0) { jobs.push({ id: stockDocId(r), reserved: Number(r.reserved || 0) + take }); left -= take; }
+      });
+    return Promise.all(jobs.map(function (j) { return Store.db.collection('stock').doc(j.id).update({ reserved: j.reserved }); }));
+  }
+  function resolveSuggest(o, ok) {
+    var sg = o.suggest || {};
+    var now = new Date().toISOString();
+    var del = firebase.firestore.FieldValue.delete();
+    if (!ok) {
+      var upd = { status: 1, suggest_state: 'rejected', updated_at: now };
+      upd['suggest'] = del;
+      return Store.db.collection('orders').doc('o-' + o.order_no).update(upd).then(function () {
+        return Store.db.collection('notifications').doc('n-' + o.order_no + '-r').set({
+          id: 'n-' + o.order_no + '-r', type: 'order', order_no: Number(o.order_no), branch_id: 1,
+          title: 'العميل رفض البديل #' + o.order_no, body: 'رجع للصيدلي يحدد الحل', created_at: now, read: false
+        }).catch(function () {});
+      }).then(function () { go('s-track'); renderTrack(); })
+        .catch(function (e) { alert('تعذر الرفض: ' + ((e && e.code) || 'خطأ')); });
+    }
+    var qty = (o.lines || []).filter(function (l) { return String(l.item_code) === String(sg.from_code); })
+      .reduce(function (t, l) { return t + Number(l.qty); }, 0);
+    var lines = (o.lines || []).map(function (l) {
+      if (String(l.item_code) !== String(sg.from_code)) return l;
+      return { item_code: sg.to_code, qty: l.qty, price: Number(sg.to_price) };
+    });
+    var total = lines.reduce(function (t, l) { return t + Number(l.price) * Number(l.qty); }, 0);
+    return reserveFor(sg.to_code, qty).then(function () {
+      var upd = { lines: lines, total: total, status: 2, stock_state: 'reserved', suggest_state: 'approved', updated_at: now };
+      upd['suggest'] = del;
+      return Store.db.collection('orders').doc('o-' + o.order_no).update(upd);
+    }).then(function () {
+      return Store.db.collection('notifications').doc('n-' + o.order_no + '-a').set({
+        id: 'n-' + o.order_no + '-a', type: 'order', order_no: Number(o.order_no), branch_id: 1,
+        title: 'العميل وافق على البديل #' + o.order_no, body: 'اتجهز الطلب بالسعر الجديد ' + money(total), created_at: now, read: false
+      }).catch(function () {});
+    }).then(function () { go('s-track'); renderTrack(); })
+      .catch(function (e) { alert('تعذر تنفيذ الموافقة: ' + ((e && e.code) || 'خطأ')); });
   }
 
   /* ---------- 08 طلباتي ---------- */
