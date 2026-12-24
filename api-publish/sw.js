@@ -4,12 +4,12 @@
    - بيانات الـAPI مابتتخزنش هنا خالص (الكاش المحلي في offline.js)
    - التحديث ما بيقطعش شغل الكاشير: النسخة الجديدة بتستنى لحد ما الصفحة تطلب التحديث
    ===================================================================== */
-var BUILD = '20261224204600';
+var BUILD = '20261224205100';
 var CACHE = 'mashal-pos-' + BUILD;
 var SHELL = [
   '/', '/cashier', '/pharmacist',
   '/index.html', '/cashier.html', '/pharmacist.html',
-  '/xlsx.js',
+  '/xlsx.js', '/interactions.json',
   '/manifest.webmanifest', '/cashier.webmanifest', '/pharmacist.webmanifest'
 ];
 

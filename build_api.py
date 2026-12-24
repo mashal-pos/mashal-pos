@@ -156,7 +156,8 @@ def build(src_html, dst_html):
         html = html.replace('</head>', '<script>\n' + rd('src/pharmacist-rules.js') + '\n</script>\n</head>', 1)
     if dst_html == 'cashier.html':
         html = html.replace('</head>', '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n'
-                            + '<script>\n' + rd('src/cashier-rules.js') + '\n</script>\n</head>', 1)
+                            + '<script>\n' + rd('src/cashier-rules.js') + '\n</script>\n'
+                            + '<script>\n' + rd('src/drugcheck.js') + '\n</script>\n</head>', 1)
     # الفلاج لازم يبقى قبل أي سكربت
     head_extra = flags_for(dst_html) + OFFLINE + ADAPTER + STORE + API_LOGIN + API_LOGOUT + SWREG + manifest_link(dst_html)
     html = html.replace('<head>', '<head>\n' + head_extra, 1) if '<head>' in html else head_extra + html
@@ -170,8 +171,10 @@ def main():
     build('publish/index.html', 'index.html')
     build('publish/cashier.html', 'cashier.html')
     build('publish/pharmacist.html', 'pharmacist.html')
-    for f in ('xlsx.js',):
+    for f in ('xlsx.js', 'interactions.json', 'drugcheck-preview.html'):
         p = os.path.join(ROOT, 'publish', f)
+        if not os.path.exists(p):
+            p = os.path.join(ROOT, 'src', f)
         if os.path.exists(p):
             shutil.copy(p, os.path.join(OUT, f))
     build_id = os.environ.get('BUILD_ID') or __import__('datetime').datetime.utcnow().strftime('%Y%m%d%H%M%S')

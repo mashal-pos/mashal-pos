@@ -1,0 +1,182 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>فحص التعارض الدوائي — معاينة</title>
+<style>
+  :root { --navy:#091326; --gold:#F5DF9D; --line:#DCE5EF; --muted:#5B6B80; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#EEF3F9; color:#091326; font-family:'Noto Kufi Arabic',Tahoma,Arial,sans-serif; }
+  .wrap { max-width:760px; margin:0 auto; padding:16px 14px 40px; }
+  header { background:var(--navy); color:#fff; border-radius:16px; padding:18px 16px; text-align:center; }
+  header h1 { margin:0 0 6px; font-size:20px; color:var(--gold); }
+  header p { margin:0; font-size:12.5px; color:#CBE0EE; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:12px; }
+  .card h2 { margin:0 0 10px; font-size:15px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }
+  .kpi { background:#F7F9FC; border:1px solid var(--line); border-radius:10px; padding:10px; text-align:center; }
+  .kpi .v { font-size:19px; font-weight:900; }
+  .kpi .l { font-size:11.5px; color:var(--muted); margin-top:3px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  input[type=text] { flex:1; min-width:180px; height:42px; border:1px solid var(--line); border-radius:10px; padding:0 12px; font-size:14px; font-family:inherit; }
+  button { height:42px; padding:0 18px; border:0; border-radius:10px; background:#0B6B47; color:#fff; font-size:14px; font-weight:900; font-family:inherit; cursor:pointer; }
+  button.ghost { background:#fff; color:#091326; border:1px solid var(--line); }
+  #result { margin-top:12px; }
+  .hit { border:1px solid var(--line); border-right:5px solid #B42318; border-radius:10px; padding:10px; margin-bottom:8px; background:#fff; }
+  .hit.mid { border-right-color:#B45309; }
+  .hit.low { border-right-color:#2374B8; }
+  .hit.unk { border-right-color:#425B76; }
+  .hit .t { font-size:14px; font-weight:900; }
+  .hit .s { font-size:12px; color:var(--muted); margin-top:3px; }
+  .hit .a { font-size:12.5px; margin-top:6px; line-height:1.7; }
+  .ok { background:#E9F7F0; border:1px solid #BFE5D3; color:#0B6B47; border-radius:10px; padding:12px; font-size:13px; font-weight:800; }
+  .warn { background:#FFF4E5; border:1px solid #F3D9B0; color:#8A5A00; border-radius:10px; padding:12px; font-size:12.5px; line-height:1.8; }
+  .note { font-size:11.5px; color:var(--muted); line-height:1.8; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { border-bottom:1px solid var(--line); padding:6px 4px; text-align:right; }
+  th { color:var(--muted); font-weight:800; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>فحص التعارض الدوائي — معاينة</h1>
+    <p>جدول المواد الفعالة والتفاعلات اللي هيشتغل في شاشة الكاشير قبل إتمام أي فاتورة</p>
+  </header>
+
+  <div class="card">
+    <h2>المصدر والأرقام</h2>
+    <div class="grid" id="stats"></div>
+    <div class="note" id="src" style="margin-top:10px;"></div>
+  </div>
+
+  <div class="card">
+    <h2>جرّب بنفسك</h2>
+    <div class="row">
+      <input type="text" id="a" list="dl" placeholder="المادة الفعالة الأولى — مثال: Warfarin" />
+      <input type="text" id="b" list="dl" placeholder="المادة الفعالة التانية — مثال: Aspirin" />
+      <button id="go">افحص</button>
+    </div>
+    <datalist id="dl"></datalist>
+    <div class="row" style="margin-top:8px;">
+      <button class="ghost" data-ex="warfarin|aspirin">مثال خطير</button>
+      <button class="ghost" data-ex="amoxicillin|warfarin">مثال تاني</button>
+      <button class="ghost" data-ex="paracetamol|amoxicillin">مثال بدون تعارض</button>
+    </div>
+    <div id="result"></div>
+  </div>
+
+  <div class="card">
+    <h2>إزاي هيظهر في الكاشير</h2>
+    <div class="warn">
+      أول ما الكاشير يدوس «حفظ» وفيه تعارض: الفاتورة <b>متوقفش</b> — تطلع شاشة إنذار فيها اسمي الصنفين، المادة الفعالة، درجة الخطورة، والنصيحة،
+      والبيع مايكملش غير لما الكاشير يعلّم «راجعت الحالة مع الصيدلي» ويدوس «أكد — كمّل البيع». لو رجع للسلة، الفاتورة بتفضل زي ما هي.
+    </div>
+    <div class="note" style="margin-top:10px;">
+      • الأسماء الشائعة عندنا (Aspirin / Paracetamol / Lasix …) بتتحوّل للاسم الدولي اللي في القاعدة (acetylsalicylic acid / acetaminophen / furosemide) — فيه جدول أسماء مرادفة في الكود.<br />
+      • الصنف اللي ملوش مادة فعالة مسجّلة: مفيش فحص ليه، ومفيش أي رسالة بتقول إنه سليم.<br />
+      • الجدول بيتحمّل مع التطبيق وبيتخزن على الجهاز، فالفحص بيشتغل أوفلاين.<br />
+      • المادة الفعالة بتتكتب في شاشة إضافة/تعديل الصنف عند المدير (خانة active_ing الموجودة أصلًا).
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var LEVEL_AR = { 3: 'خطير', 2: 'متوسط', 1: 'بسيط', 0: 'غير محدد' };
+  var ADVICE = {
+    3: 'تعارض خطير — متصرفش الدواين مع بعض قبل ما تراجع الطبيب. الطبيب يحدد البديل أو الجرعة والمتابعة.',
+    2: 'تعارض متوسط — راجع الجرعة والتوقيت، ونبّه العميل بالأعراض اللي لازم يتابعها.',
+    1: 'تعارض بسيط — عادةً مش خطير، بس نبّه العميل واتابع.',
+    0: 'فيه تعارض مسجل بدرجة غير محددة في المصدر — راجع الحالة قبل الصرف.'
+  };
+  var D = null;
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  fetch('interactions.json').then(function (r) { return r.json(); }).then(function (j) {
+    var drugs = j.drugs || [], index = {};
+    drugs.forEach(function (n, i) { index[n] = i; });
+    var byDrug = {};
+    String(j.pairs || '').split(';').forEach(function (p) {
+      if (!p) return;
+      var t = p.split(','), a = +t[0], b = +t[1], l = +t[2];
+      (byDrug[a] = byDrug[a] || []).push(b * 4 + l);
+      (byDrug[b] = byDrug[b] || []).push(a * 4 + l);
+    });
+    D = { meta: j.meta || {}, drugs: drugs, index: index, byDrug: byDrug };
+
+    var m = D.meta;
+    var lv = m.levels || {};
+    document.getElementById('stats').innerHTML =
+      '<div class="kpi"><div class="v">' + (m.pairs || 0).toLocaleString('en-US') + '</div><div class="l">زوج تعارض</div></div>' +
+      '<div class="kpi"><div class="v">' + (m.drugs || 0).toLocaleString('en-US') + '</div><div class="l">مادة فعالة</div></div>' +
+      '<div class="kpi"><div class="v" style="color:#B42318;">' + (lv.Major || 0).toLocaleString('en-US') + '</div><div class="l">خطير</div></div>' +
+      '<div class="kpi"><div class="v" style="color:#B45309;">' + (lv.Moderate || 0).toLocaleString('en-US') + '</div><div class="l">متوسط</div></div>' +
+      '<div class="kpi"><div class="v" style="color:#2374B8;">' + (lv.Minor || 0).toLocaleString('en-US') + '</div><div class="l">بسيط</div></div>' +
+      '<div class="kpi"><div class="v" style="color:#425B76;">' + (lv.Unknown || 0).toLocaleString('en-US') + '</div><div class="l">غير محدد</div></div>';
+    document.getElementById('src').innerHTML =
+      'المصدر: <b>' + esc(m.source) + '</b> — <a href="' + esc(m.url) + '" target="_blank" rel="noopener">' + esc(m.url) + '</a><br />' +
+      'تاريخ سحب البيانات: <b>' + esc(m.fetched) + '</b> · الترخيص: <b>' + esc(m.license) + '</b><br />' +
+      'الملف اللي بيتحمّل مع التطبيق: <code>/interactions.json</code>';
+
+    var dl = document.getElementById('dl');
+    dl.innerHTML = D.drugs.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+  }).catch(function (e) {
+    document.getElementById('stats').innerHTML = '<div class="kpi"><div class="v">—</div><div class="l">تعذر تحميل الجدول</div></div>';
+  });
+
+  var ALIAS = {"aspirin": "acetylsalicylic acid", "paracetamol": "acetaminophen", "frusemide": "furosemide", "salbutamol": "albuterol", "rifampicin": "rifampin", "adrenaline": "epinephrine", "noradrenaline": "norepinephrine", "amoxycillin": "amoxicillin", "pethidine": "meperidine", "lignocaine": "lidocaine", "glyceryl trinitrate": "nitroglycerin", "oestradiol": "estradiol", "ethinyloestradiol": "ethinyl estradiol", "thyroxine": "levothyroxine", "levothyroxine sodium": "levothyroxine", "vitamin c": "ascorbic acid", "vitamin b1": "thiamine", "vitamin b6": "pyridoxine", "vitamin b12": "cyanocobalamin", "vitamin d": "cholecalciferol", "vitamin d3": "cholecalciferol", "vitamin k": "phytonadione", "vitamin a": "retinol", "vitamin e": "alpha-tocopherol", "cotrimoxazole": "sulfamethoxazole", "co-trimoxazole": "sulfamethoxazole", "septrin": "sulfamethoxazole", "amoxyclav": "amoxicillin", "augmentin": "amoxicillin", "panadol": "acetaminophen", "cataflam": "diclofenac", "voltaren": "diclofenac", "brufen": "ibuprofen", "glucophage": "metformin", "concor": "bisoprolol", "norvasc": "amlodipine", "zestril": "lisinopril", "lasix": "furosemide", "aldactone": "spironolactone", "warfarin sodium": "warfarin", "sodium valproate": "valproic acid", "valproate": "valproic acid", "carbamazepine": "carbamazepine", "amiodarone": "amiodarone", "digoxin": "digoxin", "theophylline": "theophylline", "ciprofloxacin": "ciprofloxacin", "erythromycin": "erythromycin", "clarithromycin": "clarithromycin", "azithromycin": "azithromycin", "ketoconazole": "ketoconazole", "itraconazole": "itraconazole", "fluconazole": "fluconazole", "simvastatin": "simvastatin", "atorvastatin": "atorvastatin", "clopidogrel": "clopidogrel", "heparin": "heparin", "enoxaparin": "enoxaparin", "prednisolone": "prednisolone", "prednisone": "prednisone", "dexamethasone": "dexamethasone", "methotrexate": "methotrexate", "allopurinol": "allopurinol", "phenytoin": "phenytoin", "phenobarbital": "phenobarbital", "phenobarbitone": "phenobarbital", "tramadol": "tramadol", "codeine": "codeine", "morphine": "morphine", "sildenafil": "sildenafil", "nitrofurantoin": "nitrofurantoin", "metronidazole": "metronidazole", "tetracycline": "tetracycline", "doxycycline": "doxycycline", "lithium carbonate": "lithium", "potassium chloride": "potassium chloride"};
+  function resolve(name) {
+    var n = String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!n || !D) return null;
+    if (ALIAS[n] && D.index[ALIAS[n]] != null) return D.index[ALIAS[n]];
+    if (D.index[n] != null) return D.index[n];
+    var base = n.replace(/\([^)]*\)/g, '').trim();
+    if (base && D.index[base] != null) return D.index[base];
+    for (var i = 0; i < D.drugs.length; i++) {
+      var d = D.drugs[i];
+      if (d.indexOf(base || n) === 0) return i;
+    }
+    return null;
+  }
+
+  function check() {
+    var out = document.getElementById('result');
+    if (!D) { out.innerHTML = '<div class="ok">الجدول لسه بيتحمّل…</div>'; return; }
+    var na = document.getElementById('a').value, nb = document.getElementById('b').value;
+    var ai = resolve(na), bi = resolve(nb);
+    if (ai == null || bi == null) {
+      out.innerHTML = '<div class="ok">مفيش مطابقة للمادة الفعالة دي في الجدول — يعني مفيش فحص، ومش معناها إنها سليمة.</div>';
+      return;
+    }
+    var best = null, list = D.byDrug[ai] || [];
+    for (var i = 0; i < list.length; i++) {
+      if ((list[i] >> 2) === bi) { var l = list[i] & 3; if (best == null || l > best) best = l; }
+    }
+    if (best == null) {
+      out.innerHTML = '<div class="ok">مفيش تعارض مسجل بين <b>' + esc(D.drugs[ai]) + '</b> و<b>' + esc(D.drugs[bi]) + '</b> في القاعدة.</div>';
+      return;
+    }
+    var cls = best === 3 ? '' : best === 2 ? 'mid' : best === 1 ? 'low' : 'unk';
+    out.innerHTML = '<div class="hit ' + cls + '">' +
+      '<div class="t">' + esc(D.drugs[ai]) + ' + ' + esc(D.drugs[bi]) + '</div>' +
+      '<div class="s">درجة الخطورة: <b>' + LEVEL_AR[best] + '</b></div>' +
+      '<div class="a">' + esc(ADVICE[best]) + '</div></div>';
+  }
+
+  document.getElementById('go').onclick = check;
+  document.querySelectorAll('[data-ex]').forEach(function (b) {
+    b.onclick = function () {
+      var p = b.getAttribute('data-ex').split('|');
+      document.getElementById('a').value = p[0];
+      document.getElementById('b').value = p[1];
+      check();
+    };
+  });
+})();
+</script>
+</body>
+</html>

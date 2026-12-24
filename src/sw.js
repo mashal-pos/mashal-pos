@@ -9,7 +9,7 @@ var CACHE = 'mashal-pos-' + BUILD;
 var SHELL = [
   '/', '/cashier', '/pharmacist',
   '/index.html', '/cashier.html', '/pharmacist.html',
-  '/xlsx.js',
+  '/xlsx.js', '/interactions.json',
   '/manifest.webmanifest', '/cashier.webmanifest', '/pharmacist.webmanifest'
 ];
 

@@ -130,6 +130,7 @@
     document.getElementById('fmBody').innerHTML = bodyHTML;
     document.getElementById('formModal').classList.add('open');
     document.getElementById('fmSave').onclick = onSave;
+    setTimeout(suggestIngredients, 0);
   }
   function closeForm() { var m = document.getElementById('formModal'); if (m) m.classList.remove('open'); }
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
@@ -141,6 +142,24 @@
   }
   function branchOptions() {
     return [{ v: '1', t: 'الفرع الأول (1)' }, { v: '2', t: 'الفرع الثاني (2)' }];
+  }
+
+  /* اقتراحات المادة الفعالة من قاعدة التعارضات (عشان الاسم يتكتب زي ما DDInter عنده) */
+  function suggestIngredients() {
+    var inp = document.getElementById('ai_active') || document.getElementById('ei_active');
+    if (!inp || inp.getAttribute('list')) return;
+    if (!document.getElementById('posIngList')) {
+      var dl = document.createElement('datalist');
+      dl.id = 'posIngList';
+      document.body.appendChild(dl);
+    }
+    inp.setAttribute('list', 'posIngList');
+    fetch('/interactions.json', { cache: 'force-cache' }).then(function (r) { return r.json(); }).then(function (j) {
+      var dl = document.getElementById('posIngList');
+      if (!dl || dl.dataset.full === '1') return;
+      dl.dataset.full = '1';
+      dl.innerHTML = (j.drugs || []).map(function (n) { return '<option value="' + n + '"></option>'; }).join('');
+    }).catch(function () {});
   }
 
   function openAddItem() {
