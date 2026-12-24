@@ -1994,17 +1994,25 @@ window.__FIREBASE_CONFIG__ = {
     console.error('Firestore config/SDK missing');
     return;
   }
-  if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(cfg);
+  var CUST = !!window.__CUSTOMER_MODE__;
+  var app;
+  if (CUST) {
+    app = (firebase.apps || []).filter(function (a) { return a.name === 'customer'; })[0];
+    if (!app) app = firebase.initializeApp(cfg, 'customer');
+  } else {
+    if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(cfg);
+    app = firebase.app();
+  }
 
-  var auth = firebase.auth();
-  var db = firebase.firestore();
+  var auth = firebase.auth(app);
+  var db = firebase.firestore(app);
 
   try { db.settings({ ignoreUndefinedProperties: true }); } catch (e) {}
   var persistenceReady = db.enablePersistence({ synchronizeTabs: true }).catch(function (err) {
     console.warn('[store] persistence:', err && err.code);
   });
 
-  var COLLS = ['items', 'stock', 'orders', 'invoices', 'notifications', 'shifts'];
+  var COLLS = CUST ? ['items', 'stock', 'orders'] : ['items', 'stock', 'orders', 'invoices', 'notifications', 'shifts'];
   var cache = { items: {}, stock: {}, orders: {}, invoices: {}, notifications: {}, shifts: {}, meta: {} };
   var listeners = [];
   var loaded = { meta: false };
@@ -2050,7 +2058,13 @@ window.__FIREBASE_CONFIG__ = {
   /* ---------- مستمعو اللقطات (تبدأ بعد الدخول) ---------- */
   function startListeners() {
     COLLS.forEach(function (coll) {
-      db.collection(coll).onSnapshot(function (qs) {
+      var ref = db.collection(coll);
+      if (CUST && coll === 'orders') {
+        var uid = auth.currentUser && auth.currentUser.uid;
+        if (!uid) { loaded.orders = true; maybeReady(); return; }
+        ref = ref.where('customer_uid', '==', uid);
+      }
+      ref.onSnapshot(function (qs) {
         var next = {};
         qs.forEach(function (d) { next[d.id] = d.data(); });
         cache[coll] = next;
@@ -2256,7 +2270,184 @@ window.__FIREBASE_CONFIG__ = {
     return persistenceSet.then(function () { return auth.signInWithEmailAndPassword(email, pass); });
   };
   Store.signOut = function () { started = false; return auth.signOut(); };
+  Store.signInAnon = function () {
+    return persistenceSet.then(function () { return auth.signInAnonymously(); });
+  };
   Store.user = null;
+})();
+
+</script>
+<script>
+/* =====================================================================
+   قالب الإيصال الحراري (80mm) + الطباعة
+   مشترك بين الكاشير والمدير — من غير أي تعديل على تصميم محمد.
+   الاستخدام: POSReceipt.printInvoice(inv) / POSReceipt.printZ(data)
+   ===================================================================== */
+(function () {
+  'use strict';
+
+  var STYLE_ID = 'pos-print-style';
+  var BOX_ID = 'posReceiptPrint';
+
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    var st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent = [
+      '@media print {',
+      '  body > *:not(#' + BOX_ID + ') { display: none !important; }',
+      '  #' + BOX_ID + ' { display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box; padding: 0; margin: 0; background: #fff; color: #000; overflow: visible !important; }',
+      '  #' + BOX_ID + ' * { color: #000 !important; }',
+      '  @page { margin: 2mm; }',
+      '}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  function ensureBox() {
+    ensureStyle();
+    var b = document.getElementById(BOX_ID);
+    if (!b) {
+      b = document.createElement('div');
+      b.id = BOX_ID;
+      b.setAttribute('dir', 'rtl');
+      b.style.display = 'none';
+      document.body.appendChild(b);
+    }
+    return b;
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function money(n) { return (Number(n) || 0).toFixed(2); }
+  function dt(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d.getTime())) return String(s).slice(0, 16).replace('T', ' ');
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function itemName(code) {
+    try {
+      var d = window.Store && Store.read ? Store.read() : null;
+      var it = ((d && d.items) || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+      return it ? (it.name_ar || it.name_en || code) : String(code);
+    } catch (e) { return String(code); }
+  }
+
+  var BRANCH = { 1: 'الفرع الأول — شبرا الخيمة', 2: 'الفرع الثاني' };
+  function branchName(id) { return BRANCH[Number(id)] || ('فرع ' + (id || '')); }
+
+  function head(title) {
+    return '' +
+      '<div style="text-align:center;font-weight:900;font-size:14px;letter-spacing:0;">صيدليات دكتور هاني مشعل</div>' +
+      '<div style="text-align:center;font-size:10px;margin-top:2px;">' + esc(title) + '</div>' +
+      '<div style="border-top:1px dashed #000;margin:6px 0;"></div>';
+  }
+  function row(k, v, ltr) {
+    return '<div style="display:flex;justify-content:space-between;gap:6px;font-size:11px;line-height:1.7;">' +
+      '<span style="flex:0 0 auto;">' + esc(k) + '</span>' +
+      '<span dir="' + (ltr ? 'ltr' : 'auto') + '" style="font-weight:700;text-align:left;unicode-bidi:isolate;">' + esc(v) + '</span></div>';
+  }
+  function sep() { return '<div style="border-top:1px dashed #000;margin:6px 0;"></div>'; }
+
+  /* ---------- إيصال فاتورة ---------- */
+  function invoiceHTML(inv, opts) {
+    opts = opts || {};
+    var lines = (inv.lines || []).map(function (l) {
+      var price = Number(l.unit_price != null ? l.unit_price : l.price) || 0;
+      var qty = Number(l.qty) || 0;
+      var tot = Number(l.line_total != null ? l.line_total : price * qty) || 0;
+      return '<div style="font-size:11px;margin-top:4px;">' +
+        '<div style="font-weight:700;">' + esc(l.name || l.name_ar || itemName(l.item_code)) + '</div>' +
+        '<div style="display:flex;justify-content:space-between;">' +
+        '<span>' + money(price) + ' × ' + qty + ' = ' + money(tot) + ' ج.م</span>' +
+        '</div></div>';
+    }).join('') || '<div style="font-size:11px;">لا توجد أصناف</div>';
+
+    var sub = Number(inv.subtotal != null ? inv.subtotal : inv.total) || 0;
+    var disc = Number(inv.discount) || 0;
+    var total = Number(inv.total) || 0;
+    var pay = inv.payment_method === 'cash' ? 'كاش' : (inv.payment_method || 'كاش');
+    if (String(inv.delivery || '') === 'نعم') pay += ' — توصيل';
+
+    return '' +
+      head(branchName(inv.branch_id)) +
+      row('رقم الفاتورة', inv.invoice_no || '', true) +
+      row('التاريخ', dt(inv.created_at), true) +
+      row('الكاشير', opts.cashier || inv.cashier_name || 'كاشير الفرع') +
+      sep() + lines + sep() +
+      row('الإجمالي قبل الخصم', money(sub) + ' ج.م') +
+      (disc > 0 ? row('الخصم', '- ' + money(disc) + ' ج.م') : '') +
+      '<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:900;margin-top:4px;">' +
+      '<span>الإجمالي</span><span>' + money(total) + ' ج.م</span></div>' +
+      sep() +
+      row('طريقة الدفع', pay) +
+      '<div style="text-align:center;font-size:10px;margin-top:8px;">شكرًا لتعاملكم معنا — ألف سلامة</div>';
+  }
+
+  /* ---------- تقرير إغلاق الوردية (Z) ---------- */
+  function zHTML(d) {
+    d = d || {};
+    return '' +
+      head('تقرير إغلاق الوردية (Z)') +
+      row('الفرع', branchName(d.branch_id)) +
+      row('رقم الوردية', d.shift_id || '', true) +
+      row('فتح الوردية', dt(d.opened_at), true) +
+      row('إغلاق الوردية', dt(d.closed_at || new Date().toISOString()), true) +
+      sep() +
+      row('رصيد افتتاحي', money(d.opening_cash) + ' ج.م') +
+      row('عدد الفواتير', String(Number(d.invoices_count) || 0)) +
+      row('إجمالي المبيعات', money(d.sales) + ' ج.م') +
+      (Number(d.discount) > 0 ? row('إجمالي الخصومات', money(d.discount) + ' ج.م') : '') +
+      sep() +
+      row('النقدية المتوقعة', money(d.expected_cash) + ' ج.م') +
+      (d.counted_cash != null ? row('النقدية المعدودة', money(d.counted_cash) + ' ج.م') : '') +
+      (d.counted_cash != null ? '<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:900;margin-top:4px;"><span>الفرق</span><span>' + money(d.difference) + ' ج.م</span></div>' : '') +
+      sep() +
+      '<div style="text-align:center;font-size:10px;margin-top:6px;">توقيع الكاشير: ________________</div>' +
+      '<div style="text-align:center;font-size:10px;margin-top:10px;">توقيع المدير: ________________</div>';
+  }
+
+  /* ---------- الطباعة ---------- */
+  function render(inner) {
+    var box = ensureBox();
+    box.innerHTML = '<div dir="rtl" style="width:100%;box-sizing:border-box;font-family:\'Noto Kufi Arabic\',Tahoma,Arial,sans-serif;">' + inner + '</div>';
+    box.style.display = 'block';
+    return box;
+  }
+
+  function printHTML(inner) {
+    var box = render(inner);
+    var cleaned = false;
+    function cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      box.style.display = 'none';
+    }
+    try { window.addEventListener('afterprint', cleanup, { once: true }); } catch (e) {}
+    setTimeout(function () { window.print(); setTimeout(cleanup, 1200); }, 60);
+  }
+
+  function printInvoice(inv, opts) { printHTML(invoiceHTML(inv, opts)); }
+  function printZ(data) { printHTML(zHTML(data)); }
+
+  window.POSReceipt = {
+    invoiceHTML: invoiceHTML,
+    zHTML: zHTML,
+    printHTML: printHTML,
+    render: render,
+    printInvoice: printInvoice,
+    printZ: printZ,
+    money: money,
+    dt: dt,
+    itemName: itemName,
+    branchName: branchName
+  };
 })();
 
 </script>
@@ -2509,6 +2700,7 @@ window.__FIREBASE_CONFIG__ = {
       local_id: localId,
       pending_number: isFs
     });
+    var lastInvoice = db.invoices[0];
 
     var orderNo = null;
     if (delivery) {
@@ -2555,7 +2747,8 @@ window.__FIREBASE_CONFIG__ = {
 
     refreshFromStore();
     notify(delivery ? ('تم إنشاء طلب التوصيل #' + orderNo + ' وحفظ الفاتورة ' + invoice_no) : ('تم حفظ الفاتورة ' + invoice_no + ' ومزامنتها مع المدير ✓'));
-    if (delivery) showOrderStatus(orderNo);
+    if (delivery) { showOrderStatus(orderNo); showReceipt(lastInvoice, orderNo); }
+    else { showReceipt(lastInvoice); }
   }
 
   function bridgeSave() {
@@ -2612,14 +2805,83 @@ window.__FIREBASE_CONFIG__ = {
     if (!body) return;
     body.insertAdjacentHTML('beforeend',
       '<div style="margin-top:12px;border-right:4px solid #36A0DC;padding-right:8px;font-weight:900;font-size:12.5px;color:#1D3F7C;">طلبات التوصيل وحالتها</div>' +
-      ordersSectionHTML(db));
+      ordersSectionHTML(db) +
+      '<button type="button" class="modal-btn" id="posPrintZ" style="margin-top:12px;">طباعة تقرير إغلاق الوردية (Z)</button>');
+    var zbtn = document.getElementById('posPrintZ');
+    if (zbtn) zbtn.onclick = function () { if (window.POSReceipt) POSReceipt.printZ(zData()); };
   }
+
+  /* ---------- الإيصال الحراري (80 مم) ---------- */
+  function showReceipt(inv, orderNo) {
+    if (!window.POSReceipt || !inv) return;
+    var html = POSReceipt.invoiceHTML(inv);
+    var extra = orderNo ? ('<div style="font-size:11.5px;color:#425B76;margin:6px 0;">طلب توصيل #' + orderNo + ' — الإيصال مطبوع قبل التسليم.</div>') : '';
+    openModal('معاينة الإيصال — 80 مم', extra +
+      '<div class="receipt-paper">' + html + '</div>' +
+      '<button type="button" class="modal-btn" id="posPrintReceipt">طباعة الإيصال</button>');
+    var btn = document.getElementById('posPrintReceipt');
+    if (btn) btn.onclick = function () { POSReceipt.printInvoice(inv); };
+  }
+
+  function cartInvoice() {
+    var lines = cartLines();
+    var subtotal = +lines.reduce(function (a, l) { return a + l.line_total; }, 0).toFixed(2);
+    var afterEl = document.getElementById('sumAfter');
+    var total = +(parseFloat(afterEl ? afterEl.textContent : subtotal) || subtotal).toFixed(2);
+    return {
+      invoice_no: 'مسودة (لم تُحفظ)',
+      branch_id: state.branch,
+      created_at: new Date().toISOString(),
+      lines: lines.map(function (l) { return { item_code: l.item_code, qty: l.qty, unit_price: l.unit_price, line_total: l.line_total }; }),
+      subtotal: subtotal,
+      discount: Math.max(0, +(subtotal - total).toFixed(2)),
+      total: total,
+      payment_method: 'cash',
+      delivery: deliveryRequested() ? 'نعم' : 'لا'
+    };
+  }
+
+  function zData() {
+    var db = getDB();
+    var sh = (db.shifts || []).filter(function (s) { return Number(s.branch_id) === Number(state.branch); })[0] || {};
+    var since = String(sh.opened_at || '');
+    var invs = (db.invoices || []).filter(function (i) {
+      return Number(i.branch_id) === Number(state.branch) && (!since || String(i.created_at || '') >= since);
+    });
+    var sales = invs.reduce(function (t, i) { return t + (Number(i.total) || 0); }, 0);
+    var disc = invs.reduce(function (t, i) { return t + (Number(i.discount) || 0); }, 0);
+    return {
+      branch_id: state.branch,
+      shift_id: sh.shift_id || ('SH-10' + state.branch),
+      opened_at: sh.opened_at,
+      closed_at: sh.closed_at || new Date().toISOString(),
+      opening_cash: Number(sh.opening_cash || 0),
+      invoices_count: invs.length,
+      sales: +sales.toFixed(2),
+      discount: +disc.toFixed(2),
+      expected_cash: Number(sh.expected_cash || 0),
+      counted_cash: (sh.counted_cash != null ? Number(sh.counted_cash) : null),
+      difference: Number(sh.difference || 0)
+    };
+  }
+
+  /* أي زرار طباعة في التصميم الأصلي يطبع الإيصال الحقيقي مش الصفحة */
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t && t.id === 'btnDoPrint') {
+      ev.preventDefault(); ev.stopPropagation();
+      var paper = document.querySelector('.receipt-paper');
+      if (window.POSReceipt && paper) POSReceipt.printHTML(paper.innerHTML);
+      try { closeModal(); } catch (e) {}
+    }
+  }, true);
 
   /* ---------- تعويض الإجراءات ---------- */
   var _hisHandleAction = handleAction;
   handleAction = function (act) {
     if (act === 'save') { bridgeSave(); return; }
     if (act === 'salesReport') { bridgeReport(); return; }
+    if (act === 'print') { showReceipt(cartInvoice()); return; }
     _hisHandleAction(act);
   };
 
