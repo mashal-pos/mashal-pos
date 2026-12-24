@@ -529,7 +529,7 @@ function renderAll() {
       <div class="card-title"><span>الأصناف (lines[])</span></div>
       ${ord.lines.map(l => {
         const it = db.items.find(x => x.item_code === l.item_code);
-        return `<div class="perm-row"><span>${it ? it.name_ar : l.item_code} (×${l.qty})</span><span>${Number(l.price * l.qty).toFixed(2)} ج.م</span></div>`;
+        return `<div class="perm-row"><span>${it ? it.name_ar : l.item_code}</span><span>${Number(l.price).toFixed(2)} × ${l.qty} = ${Number(l.price * l.qty).toFixed(2)} ج.م</span></div>`;
       }).join('')}
       <div class="perm-row"><strong>الإجمالي (total)</strong><strong>${Number(ord.total).toFixed(2)} ج.م</strong></div>
     </div>
@@ -1182,6 +1182,14 @@ window.__FIREBASE_CONFIG__ = {
       field('الشكل (form)', 'ai_form', { ph: 'أقراص / كبسولات' }) +
       field('التركيز (strength)', 'ai_strength', { ph: '500 مجم' }) +
       field('العبوة (pack_size)', 'ai_pack', { ph: 'شريطين 20 قرص' }) +
+      field('القسم (cat)', 'ai_cat', { options: [
+        { v: 'أدوية', t: 'أدوية' },
+        { v: 'فيتامينات ومكملات', t: 'فيتامينات ومكملات' },
+        { v: 'عناية شخصية', t: 'عناية شخصية' },
+        { v: 'مستحضرات تجميل', t: 'مستحضرات تجميل' },
+        { v: 'أدوية أطفال', t: 'أدوية أطفال' },
+        { v: 'أدوات ومستلزمات', t: 'أدوات ومستلزمات' }
+      ] }) +
       field('وحدة البيع (unit)', 'ai_unit', { value: 'علبة' }) +
       field('سعر الشراء (cost_price)', 'ai_cost', { type: 'number', step: '0.01', value: '0' }) +
       field('سعر البيع (sell_price)', 'ai_sell', { type: 'number', step: '0.01', value: '0' }) +
@@ -1204,7 +1212,8 @@ window.__FIREBASE_CONFIG__ = {
         active_ing: val('ai_active'), form: val('ai_form'), strength: val('ai_strength'),
         pack_size: val('ai_pack'), unit: val('ai_unit') || 'علبة',
         cost_price: Number(val('ai_cost')) || 0, sell_price: Number(val('ai_sell')) || 0,
-        min_stock: Number(val('ai_min')) || 0, requires_rx: val('ai_rx') || 'لا', controlled: val('ai_ctrl') || 'لا'
+        min_stock: Number(val('ai_min')) || 0, requires_rx: val('ai_rx') || 'لا', controlled: val('ai_ctrl') || 'لا',
+        cat: val('ai_cat') || 'أدوية'
       };
       var branch = Number(val('ai_branch')) || 1;
       var batch = val('ai_batch');
@@ -1338,6 +1347,7 @@ window.__FIREBASE_CONFIG__ = {
     var hl = document.getElementById('homeLastOrders'); if (hl) hl.innerHTML = msg;
     var od = document.getElementById('orderDetailBox'); if (od) od.innerHTML = msg;
   }
+  /* ---------- عرض سطر الطلب: سعر الوحدة × الكمية = إجمالي السطر ---------- */
   var _renderAll = renderAll;
   renderAll = function () { _renderAll(); hidePlaceholder(); ensureActions(); };
 
