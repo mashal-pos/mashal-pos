@@ -44,6 +44,12 @@ PHARM_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || wind
 
 # قرارات محمد (٢٤ ديسمبر): مفيش موظفين ومفيش بيع آجل
 DROP_SCRIPTS = ('src/creditpay.js', 'src/userpick.js', 'src/accounts.js')
+# بصمة جوه كل سكربت — بتستخدم لو الملف نفسه مش موجود في الريبو
+DROP_SIGNATURES = {
+    'src/creditpay.js': 'POSCreditPay',
+    'src/userpick.js': 'posUserModal',
+    'src/accounts.js': 'posAccCard',
+}
 MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n'
@@ -53,15 +59,24 @@ MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
 def strip_scripts(html, dst_html):
     """يشيل سكربتات اتضافت في build.py ومش مطلوبة في وضع API."""
     removed = []
+    import re as _re
     for f in DROP_SCRIPTS:
         path = os.path.join(ROOT, f)
-        if not os.path.exists(path):
-            removed.append(f + ' (مش موجود)')
-            continue
-        block = '<script>\n' + rd(f) + '\n</script>\n'
-        if block in html:
-            html = html.replace(block, '')
-            removed.append(f)
+        sig = DROP_SIGNATURES.get(f)
+        hit = False
+        if os.path.exists(path):
+            block = '<script>\n' + rd(f) + '\n</script>\n'
+            if block in html:
+                html = html.replace(block, '')
+                hit = True
+        # لو الملف مش في الريبو: امسح البلوك من بصمته جوه السكربت
+        if not hit and sig:
+            pattern = r'<script>\s*(?:(?!</script>).)*' + _re.escape(sig) + r'(?:(?!</script>).)*</script>\s*'
+            new_html, n = _re.subn(pattern, '', html, flags=_re.S)
+            if n:
+                html = new_html
+                hit = True
+        removed.append(f + ('' if hit else ' (مش موجود)'))
     print('  dropped in', dst_html, ':', ', '.join(removed) if removed else 'none')
     return html
 
