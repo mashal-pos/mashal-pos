@@ -16,12 +16,18 @@ FLAGS = ('<script>window.__DATA_MODE__="api";window.__API_BASE__=%r;window.__API
 ADAPTER = '<script>\n' + rd('src/api-adapter.js') + '\n</script>\n'
 STORE = '<script>\n' + rd('src/api-store.js') + '\n</script>\n'
 
+API_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || window.Store)) {"
+             " window.Store = window.__StoreApi || window.Store;"
+             " console.log('[store] API mode'); return; }\n  ")
+
 def build(src_html, dst_html):
     html = rd(src_html)
+    # في وضع API بس: أوقف تهيئة Firebase واستخدم Store الـAPI
+    html = html.replace('  var cfg = window.__FIREBASE_CONFIG__;',
+                        '  ' + API_GUARD + 'var cfg = window.__FIREBASE_CONFIG__;', 1)
     # الفلاج لازم يبقى قبل أي سكربت
-    html = html.replace('<head>', '<head>\n' + FLAGS, 1) if '<head>' in html else FLAGS + html
-    i = html.rfind('</body>')
-    html = (html[:i] + ADAPTER + STORE + html[i:]) if i >= 0 else (html + ADAPTER + STORE)
+    html = html.replace('<head>', '<head>\n' + FLAGS + ADAPTER + STORE, 1) if '<head>' in html else FLAGS + ADAPTER + STORE + html
+    # مفيش حقن تاني في نهاية الصفحة — كله في <head>
     with open(os.path.join(OUT, dst_html), 'w', encoding='utf-8') as f:
         f.write(html)
     print('built', dst_html, len(html) // 1024, 'KB')
