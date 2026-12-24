@@ -319,7 +319,7 @@
   function $(id) { return document.getElementById(id); }
 
   function mount() {
-    var pass = document.getElementById('authPass');
+    var pass = document.getElementById('authPass') || document.getElementById('loginPass');
     if (!pass || $('apiUser')) return;
     var wrap = pass.parentElement || pass;
     var box = document.createElement('div');
