@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.__DATA_MODE__="api";window.__API_BASE__='https://mashal-pos-api.mashal-pos.workers.dev';window.__API_USER__='u-01';window.__API_PAGE__='manager';</script>
+<script>window.__DATA_MODE__="api";window.__API_BASE__='https://mashal-pos-api.mashal-pos.workers.dev';window.__API_USER__='u-01';window.__API_PAGE__='manager';window.__API_CASHIER_USERS__={"1": "cashier1", "2": "cashier2"};</script>
 <script>
 /* =====================================================================
    طبقة البيانات الموحّدة (Adapter) — الواجهة بتتكلم مع DA بس
@@ -362,8 +362,11 @@
     signIn: function (email, pass) {
       var u = '';
       /* شاشة الكاشير: حساب مشترك واحد ثابت — مفيش اختيار موظف ومفيش اسم مستخدم */
-      if (window.__API_PAGE__ === 'cashier' && window.__API_USER__) {
-        u = window.__API_USER__;
+      if (window.__API_PAGE__ === 'cashier') {
+        /* الحساب المشترك حسب الفرع المختار في شاشة الدخول */
+        var br = (typeof window.__cashierBranch === 'function') ? window.__cashierBranch() : 1;
+        var map = window.__API_CASHIER_USERS__ || {};
+        u = map[String(br)] || window.__API_USER__ || '';
       } else {
         try { u = localStorage.getItem('mashal_api_user_name') || ''; } catch (e) {}
         if (!u && window.__apiUserName) u = window.__apiUserName();
@@ -880,18 +883,20 @@
       return (d && d.staff) || [];
     } catch (e) { return []; }
   }
-  function target() {
-    var uname = String(window.__API_USER__ || '').toLowerCase();
-    var rows = staffRows();
-    var byName = rows.filter(function (s) { return String(s.username || '').toLowerCase() === uname; })[0];
-    if (byName) return byName;
-    var cashiers = rows.filter(function (s) { return String(s.role) === 'cashier'; });
-    return cashiers[0] || null;
+  /* الحسابات المشتركة: واحد لكل فرع، ونفس كلمة السر للاتنين */
+  function targets() {
+    var map = window.__API_CASHIER_USERS__ || { '1': 'cashier1', '2': 'cashier2' };
+    var rows = staffRows().filter(function (s) { return String(s.role) === 'cashier'; });
+    rows.sort(function (a, b) { return Number(a.branch_id || 1) - Number(b.branch_id || 1); });
+    return rows.map(function (r) {
+      var uname = map[String(r.branch_id || 1)] || String(r.username || '');
+      return { row: r, username: uname, branch: Number(r.branch_id || 1) };
+    });
   }
 
   function save() {
-    var t = target();
-    if (!t) { status('مش لاقي حساب الكاشير في البيانات.', 'err'); return; }
+    var list = targets();
+    if (!list.length) { status('مش لاقي حسابات الكاشير في البيانات.', 'err'); return; }
     var p1 = $('posCPNew') ? $('posCPNew').value : '';
     var p2 = $('posCPNew2') ? $('posCPNew2').value : '';
     if (!p1 || p1.length < 6) { status('كلمة السر لازم ٦ حروف/أرقام على الأقل.', 'err'); return; }
@@ -899,18 +904,27 @@
     var btn = $('posCPSave');
     if (btn) { btn.disabled = true; btn.textContent = 'بيتم الحفظ...'; }
     status('بيتم الحفظ...');
-    var payload = {
-      staff: {
-        user_id: t.user_id, name: t.name, role: t.role, branch_id: t.branch_id,
-        username: t.username || String(window.__API_USER__ || ''), active: 1, password: p1
-      }
-    };
-    Promise.resolve(window.Store.op('staff.write', payload)).then(function (r) {
+    var done = [];
+    var chain = Promise.resolve();
+    list.forEach(function (t) {
+      chain = chain.then(function () {
+        var payload = {
+          staff: {
+            user_id: t.row.user_id, name: t.row.name, role: 'cashier', branch_id: t.branch,
+            username: t.username, active: 1, password: p1
+          }
+        };
+        return Promise.resolve(window.Store.op('staff.write', payload)).then(function (r) {
+          if (r && r.ok === false) throw new Error((r.error || 'مرفوض') + ' — ' + t.username);
+          done.push('فرع ' + t.branch + ' (' + t.username + ')');
+        });
+      });
+    });
+    chain.then(function () {
       if (btn) { btn.disabled = false; btn.textContent = 'حفظ كلمة السر'; }
-      if (r && r.ok === false) { status('السيرفر رفض الحفظ: ' + (r.error || ''), 'err'); return; }
       if ($('posCPNew')) $('posCPNew').value = '';
       if ($('posCPNew2')) $('posCPNew2').value = '';
-      status('اتحفظت — الكاشير بيدخل بيها من شاشة الكاشير. أي جلسة قديمة اتقفلت.', 'ok');
+      status('اتحفظت للفرعين: ' + done.join('، ') + '. الكاشير بيدخل بنفس كلمة السر ويختار فرعه من شاشة الدخول.', 'ok');
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = 'حفظ كلمة السر'; }
       status('الحفظ فشل: ' + (e && e.message ? e.message : e), 'err');
@@ -920,15 +934,17 @@
   function mount() {
     var scr = $('scr-reports');
     if (!scr || $(CARD)) return;
-    var t = target();
+    var list = targets();
     var card = document.createElement('div');
     card.className = 'card';
     card.id = CARD;
     card.innerHTML =
       '<div class="card-title"><span>كلمة سر الكاشير</span></div>' +
-      '<div class="row-meta" style="margin-bottom:6px;">الكاشير بيدخل بحساب مشترك واحد من غير ما يختار اسم. من هنا تحدد كلمة السر بتاعته أو تغيّرها.</div>' +
-      '<div class="perm-row" style="margin-bottom:6px;"><span>الحساب المشترك</span><span class="pill st-4">' +
-      esc(t ? (t.name + ' — ' + (t.username || t.user_id)) : 'مش موجود') + '</span></div>' +
+      '<div class="row-meta" style="margin-bottom:6px;">الكاشير بيدخل بكلمة سر واحدة ويختار فرعه من شاشة الدخول. من هنا تحدد كلمة السر المشتركة للفرعين أو تغيّرها.</div>' +
+      '<div class="perm-row" style="margin-bottom:4px;"><span>حساب الفرع الأول</span><span class="pill st-4">' +
+      esc(list[0] ? (list[0].username + ' — ' + list[0].row.name) : 'مش موجود') + '</span></div>' +
+      '<div class="perm-row" style="margin-bottom:6px;"><span>حساب الفرع الثاني</span><span class="pill st-4">' +
+      esc(list[1] ? (list[1].username + ' — ' + list[1].row.name) : 'مش موجود') + '</span></div>' +
       '<label class="fld-label">كلمة السر الجديدة</label>' +
       '<input class="fld-input" id="posCPNew" type="password" autocomplete="new-password" placeholder="٦ حروف على الأقل" />' +
       '<label class="fld-label" style="margin-top:6px;">تأكيد كلمة السر</label>' +
@@ -951,7 +967,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 
-  window.POSCashierPass = { mount: mount, target: target };
+  window.POSCashierPass = { mount: mount, targets: targets };
 })();
 
 </script>

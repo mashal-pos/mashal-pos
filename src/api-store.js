@@ -209,8 +209,11 @@
     signIn: function (email, pass) {
       var u = '';
       /* شاشة الكاشير: حساب مشترك واحد ثابت — مفيش اختيار موظف ومفيش اسم مستخدم */
-      if (window.__API_PAGE__ === 'cashier' && window.__API_USER__) {
-        u = window.__API_USER__;
+      if (window.__API_PAGE__ === 'cashier') {
+        /* الحساب المشترك حسب الفرع المختار في شاشة الدخول */
+        var br = (typeof window.__cashierBranch === 'function') ? window.__cashierBranch() : 1;
+        var map = window.__API_CASHIER_USERS__ || {};
+        u = map[String(br)] || window.__API_USER__ || '';
       } else {
         try { u = localStorage.getItem('mashal_api_user_name') || ''; } catch (e) {}
         if (!u && window.__apiUserName) u = window.__apiUserName();
