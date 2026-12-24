@@ -52,7 +52,11 @@ const RULES = {
   'deficits.settle': ['manager'],
   'staff.write': ['manager'],
   'export': ['manager'],
-  'orders.write': ['manager', 'pharmacist', 'cashier']
+  'orders.write': ['manager', 'pharmacist', 'cashier'],
+  'stock.write': ['manager', 'storekeeper'],
+  'shifts.write': ['manager', 'cashier'],
+  'notifications.write': ['manager', 'cashier', 'pharmacist', 'storekeeper'],
+  'meta.write': ['manager']
 };
 const allowed = (role, action) => (RULES[action] || []).indexOf(role) >= 0;
 
@@ -180,6 +184,75 @@ export default {
         await db.prepare('UPDATE deficits SET settled = 1, settle_reason = ?, settled_by = ?, settled_at = ?, updated_at = ? WHERE id = ?')
           .bind(d.reason || '', user.sub, now, now, d.id).run();
         return json({ ok: true, id: d.id });
+      }
+      if (action === 'stock.write') {
+        const st = body.stock || {};
+        if (!st.item_code) return json({ error: 'محتاج كود الصنف' }, 400);
+        const br = user.role === 'manager' ? (st.branch_id || user.branch) : user.branch;
+        const now = new Date().toISOString();
+        const id = st.id || (st.item_code + '__' + br + '__' + (st.batch_no || ''));
+        const cur = await db.prepare('SELECT * FROM stock WHERE id = ?').bind(id).first();
+        let qty = cur ? Number(cur.qty) : 0;
+        if (st.set_qty !== undefined && st.set_qty !== null && st.set_qty !== '') qty = Number(st.set_qty);
+        else if (st.delta !== undefined && st.delta !== null && st.delta !== '') qty = qty + Number(st.delta);
+        else if (st.qty !== undefined && st.qty !== null && st.qty !== '') qty = Number(st.qty);
+        const shelf = st.shelf !== undefined ? st.shelf : (cur ? cur.shelf : '');
+        const drawer = st.drawer !== undefined ? st.drawer : (cur ? cur.drawer : '');
+        const expiry = st.expiry_date !== undefined ? st.expiry_date : (cur ? cur.expiry_date : '');
+        await db.prepare('INSERT INTO stock (id,item_code,branch_id,batch_no,qty,reserved,expiry_date,shelf,drawer,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET qty=excluded.qty, shelf=excluded.shelf, drawer=excluded.drawer, expiry_date=excluded.expiry_date, updated_at=excluded.updated_at')
+          .bind(id, st.item_code, br, st.batch_no || '', qty, cur ? cur.reserved : 0, expiry, shelf, drawer, now).run();
+        return json({ ok: true, id: id, item_code: st.item_code, branch_id: br, qty: qty, before: cur ? cur.qty : null, shelf: shelf, drawer: drawer });
+      }
+      if (action === 'shifts.write') {
+        const sh = body.shift || {};
+        const br = user.role === 'manager' ? (sh.branch_id || user.branch) : user.branch;
+        const now = new Date().toISOString();
+        const mode = sh.mode || ((sh.closed_at || sh.counted_cash !== undefined) ? 'close' : 'open');
+        if (mode === 'open') {
+          const id = sh.shift_id || ('S-' + Date.now().toString(36).toUpperCase());
+          await db.prepare('INSERT INTO shifts (shift_id,branch_id,opened_at,opening_cash) VALUES (?,?,?,?) ON CONFLICT(shift_id) DO UPDATE SET opening_cash=excluded.opening_cash')
+            .bind(id, br, sh.opened_at || now, Number(sh.opening_cash || 0)).run();
+          return json({ ok: true, mode: 'open', shift_id: id, branch_id: br, opened_at: sh.opened_at || now, opening_cash: Number(sh.opening_cash || 0) });
+        }
+        if (!sh.shift_id) return json({ error: 'محتاج رقم الوردية' }, 400);
+        const cur = await db.prepare('SELECT * FROM shifts WHERE shift_id = ?').bind(sh.shift_id).first();
+        if (!cur) return json({ error: 'الوردية مش موجودة' }, 404);
+        if (user.role !== 'manager' && Number(cur.branch_id) !== Number(user.branch)) return json({ error: 'مش مسموح لك بالعملية دي' }, 403);
+        const counted = Number(sh.counted_cash !== undefined ? sh.counted_cash : (cur.counted_cash || 0));
+        const expected = Number(sh.expected_cash !== undefined ? sh.expected_cash : (cur.expected_cash || 0));
+        const diff = Number((counted - expected).toFixed(2));
+        const note = sh.note || sh.reason || '';
+        await db.prepare('UPDATE shifts SET closed_at=?, expected_cash=?, counted_cash=?, difference=?, note=? WHERE shift_id=?')
+          .bind(sh.closed_at || now, expected, counted, diff, note, sh.shift_id).run();
+        return json({ ok: true, mode: 'close', shift_id: sh.shift_id, branch_id: cur.branch_id, expected_cash: expected, counted_cash: counted, difference: diff, note: note });
+      }
+      if (action === 'notifications.write') {
+        const n = body.notification || {};
+        const br = user.role === 'manager' ? (n.branch_id || user.branch) : user.branch;
+        const now = new Date().toISOString();
+        const wantRead = n.read === true || n.read === 1 || n.read === '1' || n.mark_read === true;
+        if (n.id && wantRead) {
+          const cur = await db.prepare('SELECT * FROM notifications WHERE id = ?').bind(n.id).first();
+          if (!cur) return json({ error: 'الإشعار مش موجود' }, 404);
+          if (user.role !== 'manager' && cur.user_id && cur.user_id !== user.sub) return json({ error: 'مش مسموح لك بالعملية دي' }, 403);
+          await db.prepare('UPDATE notifications SET read = 1 WHERE id = ?').bind(n.id).run();
+          return json({ ok: true, id: n.id, read: 1 });
+        }
+        const id = n.id || ('N-' + Date.now().toString(36).toUpperCase());
+        await db.prepare('INSERT OR REPLACE INTO notifications (id,title,reason,branch_id,user_id,created_at,type,read) VALUES (?,?,?,?,?,?,?,?)')
+          .bind(id, n.title || '', n.reason || '', br, n.user_id || '', n.created_at || now, n.type || '', n.read ? 1 : 0).run();
+        return json({ ok: true, id: id, branch_id: br });
+      }
+      if (action === 'meta.write') {
+        const m = body.meta || {};
+        const pairs = Object.entries(m);
+        if (!pairs.length) return json({ error: 'محتاج قيم للإعدادات' }, 400);
+        for (const kv of pairs) {
+          await db.prepare('INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v')
+            .bind(String(kv[0]), typeof kv[1] === 'string' ? kv[1] : JSON.stringify(kv[1])).run();
+        }
+        const rows = await db.prepare('SELECT k,v FROM meta').all();
+        return json({ ok: true, meta: Object.fromEntries((rows.results || []).map(function (r) { return [r.k, r.v]; })) });
       }
       return json({ ok: true, action, noop: true });
     }

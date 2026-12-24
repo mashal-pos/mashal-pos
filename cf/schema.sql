@@ -14,7 +14,9 @@ DROP TABLE IF EXISTS stock;
 CREATE TABLE stock (
   id TEXT PRIMARY KEY,           -- item_code__branch__batch
   item_code TEXT NOT NULL, branch_id INTEGER NOT NULL, batch_no TEXT,
-  qty REAL DEFAULT 0, reserved REAL DEFAULT 0, expiry_date TEXT, updated_at TEXT
+  qty REAL DEFAULT 0, reserved REAL DEFAULT 0, expiry_date TEXT,
+  shelf TEXT, drawer TEXT,        -- موقع الصنف: رف/درج
+  updated_at TEXT
 );
 CREATE INDEX idx_stock_item ON stock(item_code, branch_id);
 
@@ -63,7 +65,8 @@ CREATE TABLE notifications (
 DROP TABLE IF EXISTS shifts;
 CREATE TABLE shifts (
   shift_id TEXT PRIMARY KEY, branch_id INTEGER, opened_at TEXT, closed_at TEXT,
-  opening_cash REAL, expected_cash REAL, counted_cash REAL, difference REAL
+  opening_cash REAL, expected_cash REAL, counted_cash REAL, difference REAL,
+  note TEXT                        -- سبب الفرق عند تسليم الدرج
 );
 
 DROP TABLE IF EXISTS staff;
