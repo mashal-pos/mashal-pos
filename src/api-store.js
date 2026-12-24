@@ -35,7 +35,8 @@
       returns: view.returns.slice(),
       deficits: view.deficits.slice(),
       notifications: view.notifications.slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); }),
-      shifts: view.shifts.slice(),
+      // الورديات المفتوحة الأول: الكاشير بياخد أول وردية للفرع، فلو رجّعنا مقفولة الأول يمنع البيع
+      shifts: view.shifts.slice().sort(function (a, b) { return (a && a.closed_at ? 1 : 0) - (b && b.closed_at ? 1 : 0); }),
       staff: view.staff.slice(),
       meta: view.meta || {},
       customers: (view.customers || []).slice(),
