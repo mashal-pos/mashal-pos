@@ -118,6 +118,8 @@ export default {
 
       if (action === 'invoices.write') {
         const i = body.invoice;
+        const br = user.role === 'manager' ? i.branch_id : user.branch;   // فرع المستخدم لغير المدير
+        i.branch_id = br;
         await db.prepare('INSERT OR REPLACE INTO invoices (invoice_no,branch_id,user_id,created_at,subtotal,discount,total,payment_method,delivery,customer_id,lines_json,pending_number) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
           .bind(i.invoice_no, i.branch_id, i.user_id || user.sub, i.created_at, i.subtotal, i.discount, i.total, i.payment_method || 'cash', i.delivery || 'لا', String(i.customer_id || ''), JSON.stringify(i.lines || []), i.pending_number ? 1 : 0).run();
         for (const l of (i.lines || [])) {
@@ -138,14 +140,48 @@ export default {
       }
       if (action === 'returns.write') {
         const r = body.ret;
+        r.branch_id = user.role === 'manager' ? r.branch_id : user.branch;   // فرع المستخدم لغير المدير
+        const dup = await db.prepare('SELECT return_no FROM returns WHERE return_no = ?').bind(r.return_no).first();
+        if (dup) return json({ ok: true, duplicate: true, return_no: r.return_no });   // idempotent: مابيرجعش الرصيد مرتين
         await db.prepare('INSERT INTO returns (return_no,invoice_no,branch_id,lines_json,total,reason,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)')
           .bind(r.return_no, r.invoice_no, r.branch_id, JSON.stringify(r.lines || []), r.total, r.reason, user.sub, new Date().toISOString()).run();
         for (const l of (r.lines || [])) {
           await db.prepare('UPDATE stock SET qty = qty + ? WHERE item_code = ? AND branch_id = ?').bind(l.qty, l.item_code, r.branch_id).run();
         }
-        return json({ ok: true });
+        return json({ ok: true, return_no: r.return_no });
       }
-      return json({ ok: true });
+      if (action === 'orders.write') {
+        const o = body.order || {};
+        if (o.order_no === undefined || o.order_no === null) return json({ error: 'محتاج رقم الطلب' }, 400);
+        const br = user.role === 'manager' ? (o.branch_id || user.branch) : user.branch;
+        const now = new Date().toISOString();
+        await db.prepare('INSERT OR REPLACE INTO orders (order_no,customer_name,phone,address,branch_id,mode,total,status,lines_json,has_rx,rx_note,source,created_by,created_at,updated_at,cancel_reason,stock_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .bind(o.order_no, o.customer_name || '', o.phone || '', o.address || '', br, o.mode || 'pickup', o.total || 0, o.status || 1,
+            JSON.stringify(o.lines || []), o.has_rx ? 1 : 0, o.rx_note || '', o.source || 'app', user.sub, o.created_at || now, now, o.cancel_reason || '', o.stock_state || '').run();
+        if (body.rx && (body.rx.note || body.rx.image)) {
+          await db.prepare('INSERT OR REPLACE INTO prescriptions (order_no,branch_id,note,image,customer_uid,created_at,source) VALUES (?,?,?,?,?,?,?)')
+            .bind(o.order_no, br, body.rx.note || '', body.rx.image || '', body.rx.customer_uid || '', now, body.rx.source || 'app').run();
+        }
+        return json({ ok: true, order_no: o.order_no, branch_id: br });
+      }
+      if (action === 'staff.write') {
+        const s = body.staff || {};
+        if (!s.user_id || !s.name || !s.role) return json({ error: 'بيانات الموظف ناقصة (user_id/name/role)' }, 400);
+        let ph = null;
+        if (s.password) { const h = await hashPass(String(s.password)); ph = h.salt + ':' + h.hash; }
+        await db.prepare('INSERT INTO staff (user_id,name,username,pass_hash,role,branch_id,active) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, username=excluded.username, role=excluded.role, branch_id=excluded.branch_id, active=excluded.active, pass_hash=COALESCE(excluded.pass_hash, staff.pass_hash)')
+          .bind(s.user_id, s.name, String(s.username || s.user_id).toLowerCase(), ph, s.role, s.branch_id || 1, s.active === 0 ? 0 : 1).run();
+        return json({ ok: true, user_id: s.user_id, password_set: !!ph });
+      }
+      if (action === 'deficits.settle') {
+        const d = body.deficit || {};
+        if (!d.id) return json({ error: 'محتاج id النقص' }, 400);
+        const now = new Date().toISOString();
+        await db.prepare('UPDATE deficits SET settled = 1, settle_reason = ?, settled_by = ?, settled_at = ?, updated_at = ? WHERE id = ?')
+          .bind(d.reason || '', user.sub, now, now, d.id).run();
+        return json({ ok: true, id: d.id });
+      }
+      return json({ ok: true, action, noop: true });
     }
 
     /* تصدير نسخة (مدير فقط) */
@@ -155,7 +191,10 @@ export default {
       if (!ok) return json({ error: 'التصدير للمدير فقط' }, 403);
       const tables = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta'];
       const out = {};
-      for (const t of tables) out[t] = (await env.DB.prepare('SELECT * FROM ' + t).all()).results || [];
+      for (const t of tables) {
+        const cols = t === 'staff' ? 'user_id,name,username,role,branch_id,active' : '*';
+        out[t] = (await env.DB.prepare('SELECT ' + cols + ' FROM ' + t).all()).results || [];
+      }
       return json(out);
     }
 
