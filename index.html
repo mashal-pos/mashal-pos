@@ -2739,7 +2739,7 @@ window.__FIREBASE_CONFIG__ = {
 
   /* ---------------- الشجرة ---------------- */
   function renderTree() {
-    var box = $('posWhTree'); if (!box) return;
+    var box = $('posWh-tree'); if (!box) return;
     var d = db(), stock = (d.stock || []).slice();
     var html = '';
     branches().forEach(function (bid) {
@@ -2888,7 +2888,7 @@ window.__FIREBASE_CONFIG__ = {
     return map;
   }
   function renderShortage() {
-    var box = $('posWhShort'); if (!box) return;
+    var box = $('posWh-short'); if (!box) return;
     var d = db(), use = consumption(), rows = [];
     (d.items || []).forEach(function (it) {
       var code = String(it.item_code), qty = 0;
@@ -2920,7 +2920,7 @@ window.__FIREBASE_CONFIG__ = {
 
   /* ---------------- الصلاحية والتشغيلات ---------------- */
   function renderExpiry() {
-    var box = $('posWhExp'); if (!box) return;
+    var box = $('posWh-exp'); if (!box) return;
     var d = db(), buckets = { 'منتهي': [], '≤ ٣٠ يوم': [], '≤ ٩٠ يوم': [], '> ٩٠ يوم': [], 'بدون صلاحية': [] };
     (d.stock || []).forEach(function (s) {
       if (num(s.qty) <= 0) return;
