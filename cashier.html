@@ -3470,12 +3470,17 @@ window.__FIREBASE_CONFIG__ = {
     var lines = cartLines();
     if (!lines.length) { notify('لا توجد أصناف صالحة في الفاتورة'); return; }
 
-    // تحقق من الرصيد المتاح
+    // البيع بدون رصيد: مسموح إلا لو المدير قافله
+    var allowNeg = !(db.allow_negative === false);
+    var shorts = [];
     for (var i = 0; i < lines.length; i++) {
       var free = freeQty(db, lines[i].item_code, state.branch);
       if (lines[i].qty > free + 1e-9) {
-        notify('الرصيد المتاح من ' + lines[i].name + ' هو ' + free + ' فقط');
-        return;
+        if (!allowNeg) {
+          notify('الرصيد المتاح من ' + lines[i].name + ' هو ' + free + ' فقط');
+          return;
+        }
+        shorts.push({ code: lines[i].item_code, name: lines[i].name, qty: +(lines[i].qty - free).toFixed(4) });
       }
     }
 
@@ -3486,7 +3491,7 @@ window.__FIREBASE_CONFIG__ = {
       if (r.missing > 0) blocked = true;
       allocations.push({ line: l, alloc: r.alloc });
     });
-    if (blocked) { notify('الرصيد المتاح لا يكفي على مستوى الدفعات'); return; }
+    if (blocked && !allowNeg) { notify('الرصيد المتاح لا يكفي على مستوى الدفعات'); return; }
 
     var subtotal = +lines.reduce(function (a, l) { return a + l.line_total; }, 0).toFixed(2);
     var total = +(parseFloat(document.getElementById('sumAfter').textContent) || subtotal).toFixed(2);
@@ -3555,6 +3560,29 @@ window.__FIREBASE_CONFIG__ = {
     db.notifications = db.notifications.slice(0, 60);
 
     Store.write(db);
+
+    // تسجيل النواقص (بيع بدون رصيد) — للمدير عشان يسوّيها
+    if (shorts.length && Store.db && window.firebase) {
+      shorts.forEach(function (sh1) {
+        try {
+          var id = String(sh1.code) + '__' + state.branch;
+          Store.db.collection('deficits').doc(id).set({
+            item_code: sh1.code, branch_id: state.branch,
+            qty_short: firebase.firestore.FieldValue.increment(sh1.qty),
+            last_invoice: invoice_no, updated_at: stampNow(), settled: false
+          }, { merge: true }).catch(function () {});
+        } catch (e) {}
+      });
+      db.notifications.unshift({
+        id: 'N-DEF-' + Date.now(),
+        title: 'بيع بدون رصيد: ' + shorts.map(function (x) { return x.name + ' ناقص ' + x.qty; }).join(' • '),
+        reason: 'فاتورة ' + invoice_no + ' — محتاج تسوية من المدير',
+        branch_id: state.branch, user_id: state.branch === 1 ? 'U-03' : 'U-04',
+        created_at: stampNow(), type: 'deficit'
+      });
+      db.notifications = db.notifications.slice(0, 60);
+      Store.write(db);
+    }
 
     b.salesToday += total;
     b.shiftInvoices += 1;
