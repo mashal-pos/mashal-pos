@@ -3369,7 +3369,6 @@ window.__FIREBASE_CONFIG__ = {
         b2: freeQty(db, code, 2),
         reorder: Number(it.min_stock) || 0,
         exp: firstExpiry(db, code, state.branch) || '—',
-        strips: 1,
         rx: it.requires_rx === 'نعم'
       };
     });
