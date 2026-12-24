@@ -1057,7 +1057,18 @@ window.__FIREBASE_CONFIG__ = {
   var started = false;
   function onUser(u) {
     Store.user = u || null;
-    if (u && !started) { started = true; startListeners(); }
+    if (u && !started) {
+      started = true;
+      startListeners();
+      if (!CUST) {
+        // تحميل مضمون لقائمة الموظفين (مستقلة عن ترتيب المستمعين)
+        db.collection('staff').get().then(function (qs) {
+          var m = {};
+          qs.forEach(function (d) { m[d.id] = d.data(); });
+          if (Object.keys(m).length) { cache.staff = m; loaded.staff = true; hydrate(); maybeReady(); }
+        }).catch(function (e) { console.warn('[store] staff fetch', e && e.code); });
+      }
+    }
     if (!u) readyResolve(false);
     if (typeof Store.onAuth === 'function') { try { Store.onAuth(u); } catch (e) {} }
   }
