@@ -1751,7 +1751,16 @@ window.__FIREBASE_CONFIG__ = {
   var CARD = 'posImportCard';
 
   function $(id) { return document.getElementById(id); }
-  function num(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')); return isNaN(n) ? 0 : n; }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function num(v) {
+    var x = String(v == null ? '' : v)
+      .replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); })
+      .replace(/[\u066B\u066C]/g, function (d) { return d === '\u066B' ? '.' : ''; })
+      .replace(/[^\d.\-]/g, '');
+    var n = Number(x);
+    return isNaN(n) ? 0 : n;
+  }
   function txt(v) { return String(v == null ? '' : v).trim(); }
 
   function parseCSV(text) {
@@ -1813,14 +1822,35 @@ window.__FIREBASE_CONFIG__ = {
     return { found: found, missing: missing };
   }
 
-  function toRecords(rows) {
+  function findHeader(rows) {
+    var best = null;
+    for (var i = 0; i < Math.min(rows.length, 30); i++) {
+      var head = rows[i].map(norm);
+      var m = mapHeader(head);
+      var score = Object.keys(m.found).length;
+      if (score >= 3 && (!best || score > best.score)) best = { idx: i, score: score, map: m, head: head };
+    }
+    if (!best) {
+      var head0 = (rows[0] || []).map(norm);
+      best = { idx: 0, score: Object.keys(mapHeader(head0).found).length, map: mapHeader(head0), head: head0 };
+    }
+    return best;
+  }
+
+  function toRecords(rows, startIdx, mapOverride) {
     if (!rows.length) return { records: [], map: null };
-    var head = rows[0].map(norm);
-    var map = mapHeader(head);
+    var start = (startIdx == null) ? 0 : startIdx;
+    var head = (rows[start] || []).map(norm);
+    var map = mapOverride || mapHeader(head);
+    if (mapOverride) {
+      // دمج أي أعمدة اتحددت يدويًا
+      map = { found: Object.assign({}, mapHeader(head).found, mapOverride.found || {}), missing: [] };
+      Object.keys(ALIASES).forEach(function (f) { if (map.found[f] == null) map.missing.push(f); });
+    }
     var f = map.found;
     var pick = function (r, field) { return f[field] != null ? txt(r[f[field]]) : ''; };
     var out = [];
-    for (var i = 1; i < rows.length; i++) {
+    for (var i = start + 1; i < rows.length; i++) {
       var r = rows[i];
       var code = pick(r, 'item_code');
       var name = pick(r, 'name_ar');
@@ -1866,7 +1896,7 @@ window.__FIREBASE_CONFIG__ = {
     s.style.color = kind === 'err' ? '#B42318' : (kind === 'ok' ? '#0B7A3B' : '#333');
   }
 
-  function preview(records, map) {
+  function preview(records, map, rows, startIdx, sheetName) {
     var box = $('posImportPreview'); if (!box) return;
     var withStock = records.filter(function (r) { return r.qty > 0; }).length;
     box.innerHTML = '<div class="card" style="margin-top:8px;">' +
@@ -1882,6 +1912,13 @@ window.__FIREBASE_CONFIG__ = {
     ok.type = 'button'; ok.className = 'btn-main btn-green'; ok.style.cssText = 'margin:6px 0;width:100%;';
     ok.textContent = 'تأكيد استيراد ' + records.length + ' صنف';
     ok.addEventListener('click', function () { apply(records); });
+    if (rows) {
+      var mapBtn = document.createElement('button');
+      mapBtn.type = 'button'; mapBtn.className = 'btn-main btn-outline'; mapBtn.style.cssText = 'margin:6px 0;width:100%;';
+      mapBtn.textContent = 'تعديل خريطة الأعمدة';
+      mapBtn.addEventListener('click', function () { showMapping(rows, startIdx, sheetName); });
+      box.appendChild(mapBtn);
+    }
     var cancel = document.createElement('button');
     cancel.type = 'button'; cancel.className = 'btn-main btn-outline'; cancel.style.cssText = 'margin:6px 0;width:100%;';
     cancel.textContent = 'إلغاء';
@@ -1946,23 +1983,76 @@ window.__FIREBASE_CONFIG__ = {
     var isXlsx = /\.(xlsx|xlsm|xls)$/i.test(file.name || '');
     var fr = new FileReader();
     fr.onload = function () {
-      var rows = [];
+      var candidates = [];
       try {
         if (isXlsx) {
-          if (typeof XLSX === 'undefined') { status('بحمّل قارئ Excel… اختار الملف تاني بعد لحظة.', 'err'); loadXLSX().then(function () { status('قارئ Excel جاهز — اختار الملف تاني.', 'ok'); }).catch(function (e) { status(e.message, 'err'); }); return; }
+          if (typeof XLSX === 'undefined') {
+            status('بحمّل قارئ Excel… اختار الملف تاني بعد لحظة.', 'err');
+            loadXLSX().then(function () { status('قارئ Excel جاهز — اختار الملف تاني.', 'ok'); })
+              .catch(function (e) { status(e.message, 'err'); });
+            return;
+          }
           var wb = XLSX.read(new Uint8Array(fr.result), { type: 'array' });
-          var sh = wb.Sheets[wb.SheetNames[0]];
-          rows = XLSX.utils.sheet_to_json(sh, { header: 1, blankrows: false, raw: true });
+          wb.SheetNames.forEach(function (nm) {
+            var rows = XLSX.utils.sheet_to_json(wb.Sheets[nm], { header: 1, blankrows: false, raw: true });
+            if (rows && rows.length) candidates.push({ name: nm, rows: rows });
+          });
         } else {
-          rows = parseCSV(String(fr.result || ''));
+          candidates.push({ name: 'CSV', rows: parseCSV(String(fr.result || '')) });
         }
       } catch (e) { status('الملف مش مقروء: ' + (e && e.message ? e.message : e), 'err'); return; }
-      var res = toRecords(rows);
-      if (!res.records.length) { status('الملف مفيهوش صفوف صالحة. لازم أول صف أسماء الأعمدة.', 'err'); return; }
-      preview(res.records, res.map);
+      if (!candidates.length) { status('الملف فاضي.', 'err'); return; }
+
+      var chosen = null;
+      candidates.forEach(function (c) {
+        var h = findHeader(c.rows);
+        if (!chosen || h.score > chosen.h.score) chosen = { c: c, h: h };
+      });
+      if (!chosen || chosen.h.score < 2) {
+        status('مش لاقي صف أعمدة مفهوم. هعرض الأعمدة عشان تحدد بنفسك.', 'err');
+        var first = candidates[0];
+        showMapping(first.rows, 0, first.name);
+        return;
+      }
+      var res = toRecords(chosen.c.rows, chosen.h.idx, null);
+      if (!res.records.length) { status('صف الأعمدة اتلقى بس مفيش صفوف بيانات.', 'err'); return; }
+      preview(res.records, res.map, chosen.c.rows, chosen.h.idx, chosen.c.name);
     };
     fr.onerror = function () { status('مش قادر أقرأ الملف.', 'err'); };
     if (isXlsx) fr.readAsArrayBuffer(file); else fr.readAsText(file);
+  }
+
+  /* ---------- خريطة الأعمدة اليدوية ---------- */
+  var FIELDS = ['item_code', 'name_ar', 'barcode', 'name_en', 'active_ing', 'form', 'strength', 'pack_size',
+    'cat', 'unit', 'cost_price', 'sell_price', 'min_stock', 'qty', 'batch_no', 'expiry_date',
+    'strips_per_box', 'strip_price'];
+
+  function showMapping(rows, startIdx, sheetName) {
+    var box = $('posImportPreview'); if (!box) return;
+    var head = (rows[startIdx] || []).map(function (h, i) { return txt(h) || ('عمود ' + (i + 1)); });
+    var auto = mapHeader(head.map(norm)).found;
+    box.innerHTML = '<div class="card" style="margin-top:8px;">' +
+      '<div class="card-title"><span>خريطة الأعمدة' + (sheetName ? ' — ' + esc(sheetName) : '') + '</span></div>' +
+      '<div style="font-size:11px;font-weight:700;color:#555;margin-bottom:6px;">حدد أي عمود في ملفك يقابل أي حقل عندنا. اللي مش هتحدده بيتساب فاضي.</div>' +
+      FIELDS.map(function (f) {
+        return '<div class="perm-row" style="align-items:center;"><span style="min-width:110px;font-size:11.5px;font-weight:800;">' + (LABEL[f] || f) + '</span>' +
+          '<select class="fld-input" data-map="' + f + '" style="max-width:190px;height:34px;font-size:11.5px;">' +
+          '<option value="">— مش موجود —</option>' +
+          head.map(function (h, i) { return '<option value="' + i + '"' + (auto[f] === i ? ' selected' : '') + '>' + esc(h) + '</option>'; }).join('') +
+          '</select></div>';
+      }).join('') +
+      '<button type="button" class="btn-main btn-green" id="moMapGo" style="width:100%;margin-top:8px;">كمّل بالخريطة دي</button>' +
+      '</div>';
+    $('moMapGo').addEventListener('click', function () {
+      var found = {};
+      [].slice.call(box.querySelectorAll('[data-map]')).forEach(function (sel) {
+        if (sel.value !== '') found[sel.getAttribute('data-map')] = Number(sel.value);
+      });
+      if (found.item_code == null && found.name_ar == null) { status('لازم تحدد عمود الكود أو الاسم على الأقل.', 'err'); return; }
+      var res = toRecords(rows, startIdx, { found: found });
+      if (!res.records.length) { status('مفيش صفوف بيانات بعد الأعمدة.', 'err'); return; }
+      preview(res.records, res.map, rows, startIdx, sheetName);
+    });
   }
 
   function build() {
