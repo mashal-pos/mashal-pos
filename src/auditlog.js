@@ -23,7 +23,8 @@
     ['customers.write', 'عميل'],
     ['prescriptions.read', 'وصفة'],
     ['backup_download', 'نسخة احتياطية (تنزيل)'],
-    ['backup_run', 'نسخة احتياطية (تلقائي)']
+    ['backup_run', 'نسخة احتياطية (تلقائي)'],
+    ['audit.read', 'عرض سجل العمليات']
   ];
   var LABEL = {};
   ACTIONS.forEach(function (a) { LABEL[a[0]] = a[1]; });
@@ -103,27 +104,21 @@
     var box = $('posAuditBody');
     if (!box) return;
     if (!st.rows.length) { box.innerHTML = '<div class="row-meta">مفيش عمليات مطابقة.</div>'; return; }
-    var h = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:11px;">' +
-      '<thead><tr>' +
-      '<th style="text-align:right;padding:5px 4px;color:#6B7280;font-weight:800;">الوقت</th>' +
-      '<th style="text-align:right;padding:5px 4px;color:#6B7280;font-weight:800;">العملية</th>' +
-      '<th style="text-align:right;padding:5px 4px;color:#6B7280;font-weight:800;">المستخدم</th>' +
-      '<th style="text-align:right;padding:5px 4px;color:#6B7280;font-weight:800;">التفاصيل</th>' +
-      '<th style="text-align:right;padding:5px 4px;color:#6B7280;font-weight:800;">الحالة</th>' +
-      '</tr></thead><tbody>';
+    var h = '<div style="display:flex;flex-direction:column;gap:2px;">';
     st.rows.forEach(function (r) {
       var act = String(r.action || '');
       var ok = !(r.allowed === 0 || r.allowed === false || r.allowed === '0');
-      var pill = ok ? '<span class="pill st-5">تم</span>' : '<span class="pill st-6">مرفوض</span>';
-      h += '<tr style="border-top:1px solid #EEF2F7;">' +
-        '<td style="padding:5px 4px;white-space:nowrap;">' + esc(when(r.ts)) + '</td>' +
-        '<td style="padding:5px 4px;white-space:nowrap;font-weight:800;color:#091326;">' + esc(LABEL[act] || act) + '</td>' +
-        '<td style="padding:5px 4px;white-space:nowrap;">' + esc(r.user_id || r.user || r.name || '—') + '</td>' +
-        '<td style="padding:5px 4px;">' + esc(r.detail || '') + '</td>' +
-        '<td style="padding:5px 4px;">' + pill + '</td>' +
-        '</tr>';
+      var pill = ok ? '<span class="pill st-5" style="min-width:40px;justify-content:center;">تم</span>'
+                    : '<span class="pill st-6" style="min-width:46px;justify-content:center;">مرفوض</span>';
+      h += '<div style="border-bottom:1px solid #EEF2F7;padding:6px 2px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+        '<span style="font-size:12px;font-weight:800;color:#091326;">' + esc(LABEL[act] || act) + '</span>' + pill +
+        '</div>' +
+        '<div class="row-meta" style="margin-top:2px;">' + esc(when(r.ts)) + ' • ' + esc(r.user_id || r.user || r.name || '—') + '</div>' +
+        (r.detail ? '<div class="row-meta" style="margin-top:1px;">' + esc(r.detail) + '</div>' : '') +
+        '</div>';
     });
-    h += '</tbody></table></div>';
+    h += '</div>';
     box.innerHTML = h;
 
     var pg = $('posAuditPager');
