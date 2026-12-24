@@ -2024,7 +2024,7 @@ window.__FIREBASE_CONFIG__ = {
   function docId(coll, o) {
     if (coll === 'items') return String(o.item_code);
     if (coll === 'stock') return String(o.item_code) + '__' + String(o.branch_id) + '__' + String(o.batch_no || '');
-    if (coll === 'orders') return String(o.order_no);
+    if (coll === 'orders') return 'o-' + String(o.order_no);
     if (coll === 'invoices') return String(o.invoice_no);
     if (coll === 'notifications') return String(o.id);
     if (coll === 'shifts') return String(o.shift_id);
