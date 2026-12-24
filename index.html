@@ -3315,10 +3315,12 @@ window.__FIREBASE_CONFIG__ = {
         var col = rem <= 0 ? '#B42318' : (rem < limit * 0.2 ? '#B54708' : '#0B7A3B');
         return '<tr><td style="font-weight:800;">' + esc(c.name) + '</td><td>' + esc(c.phone || '—') + '</td><td>' + money(limit) + '</td><td style="font-weight:800;">' + money(bal) +
           '</td><td style="color:' + col + ';font-weight:800;">' + money(rem) + '</td><td><button type="button" class="acc-btn" data-pay="' + esc(c.customer_id) + '">دفعة</button> ' +
-          '<button type="button" class="acc-btn" data-chg="' + esc(c.customer_id) + '">آجل</button></td></tr>';
+          '<button type="button" class="acc-btn" data-chg="' + esc(c.customer_id) + '">آجل</button> ' +
+          '<button type="button" class="acc-btn" data-st="' + esc(c.customer_id) + '">كشف حساب</button></td></tr>';
       }).join('') + '</tbody></table>';
     [].slice.call(box.querySelectorAll('[data-pay]')).forEach(function (b) { b.addEventListener('click', function () { payment(b.getAttribute('data-pay')); }); });
     [].slice.call(box.querySelectorAll('[data-chg]')).forEach(function (b) { b.addEventListener('click', function () { charge(b.getAttribute('data-chg')); }); });
+    [].slice.call(box.querySelectorAll('[data-st]')).forEach(function (b) { b.addEventListener('click', function () { statement(b.getAttribute('data-st')); }); });
   }
 
   function saveCustomer(c) {
@@ -3388,6 +3390,51 @@ window.__FIREBASE_CONFIG__ = {
     }).catch(function (e) { toast('تعذر التسجيل: ' + ((e && e.code) || 'خطأ'), false); });
   }
 
+
+  function statement(id) {
+    var c = custById(id); if (!c) return;
+    var box = $('posAccStmt'); if (!box) return;
+    box.innerHTML = '<div class="row-meta">جاري تحميل الحركات...</div>';
+    Store.db.collection('credit_tx').where('customer_id', '==', String(id)).get().then(function (qs) {
+      var rows = [];
+      qs.forEach(function (d) { var v = d.data(); rows.push(v); });
+      rows.sort(function (a, b) { return String(a.at || '').localeCompare(String(b.at || '')); });
+      var charge = 0, pay = 0;
+      rows.forEach(function (r) { if (r.type === 'charge') charge += num(r.amount); else pay += num(r.amount); });
+      var html = '<div class="card-title" style="margin:10px 0 4px;">كشف حساب — ' + esc(c.name) + '</div>' +
+        '<div class="perm-row" style="font-weight:800;">حد الائتمان ' + money(c.credit_limit) + ' • إجمالي الآجل ' + money(charge) +
+        ' • إجمالي المدفوع ' + money(pay) + ' • المستحق ' + money(num(c.balance)) + '</div>';
+      if (!rows.length) html += '<div class="row-meta">مفيش حركات مسجلة على العميل.</div>';
+      else html += '<table style="width:100%;font-size:11.5px;margin-top:6px;"><thead><tr><th align="right">التاريخ</th><th align="right">النوع</th><th align="right">المبلغ</th><th align="right">المستند/ملاحظة</th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          var isChg = r.type === 'charge';
+          return '<tr><td>' + esc(r.at || '') + '</td><td>' + (isChg ? 'آجل' : 'دفعة') + '</td><td style="font-weight:800;color:' + (isChg ? '#B42318' : '#0B7A3B') + ';">' +
+            money(r.amount) + '</td><td>' + esc(r.invoice_no || r.note || '') + '</td></tr>';
+        }).join('') + '</tbody></table>';
+      html += '<button type="button" class="btn-main btn-green" id="posAccStmtPrint" style="margin-top:8px;">طباعة كشف الحساب</button>';
+      box.innerHTML = html;
+      if ($('posAccStmtPrint')) $('posAccStmtPrint').addEventListener('click', function () { printStatement(c, rows, charge, pay); });
+    }).catch(function (e) { box.innerHTML = '<div class="row-meta">تعذر تحميل الحركات: ' + esc((e && e.code) || 'خطأ') + '</div>'; });
+  }
+
+  function printStatement(c, rows, charge, pay) {
+    var w = window.open('', '_blank');
+    if (!w) return toast('المتصفح منع فتح نافذة الطباعة', false);
+    var body = rows.map(function (r) {
+      var isChg = r.type === 'charge';
+      return '<tr><td>' + esc(r.at || '') + '</td><td>' + (isChg ? 'آجل' : 'دفعة') + '</td><td>' + money(r.amount) + '</td><td>' + esc(r.invoice_no || r.note || '') + '</td></tr>';
+    }).join('');
+    w.document.write('<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>كشف حساب ' + esc(c.name) + '</title>' +
+      '<style>body{font-family:Tahoma,Arial,sans-serif;padding:18px;color:#091326;}h1{font-size:18px;margin:0 0 4px;}table{width:100%;border-collapse:collapse;font-size:12px;}th,td{border:1px solid #ccc;padding:5px;text-align:right;}th{background:#F3F4F6;}.sum{margin:10px 0;font-weight:800;font-size:13px;}@media print{button{display:none;}}</style></head><body>' +
+      '<h1>صيدليات د. هاني مشعل — كشف حساب عميل</h1>' +
+      '<div class="sum">العميل: ' + esc(c.name) + ' • الموبايل: ' + esc(c.phone || '—') + ' • التاريخ: ' + stamp() + '</div>' +
+      '<div class="sum">حد الائتمان: ' + money(c.credit_limit) + ' • إجمالي الآجل: ' + money(charge) + ' • إجمالي المدفوع: ' + money(pay) + ' • المستحق: ' + money(num(c.balance)) + '</div>' +
+      '<table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>المستند/ملاحظة</th></tr></thead><tbody>' + body + '</tbody></table>' +
+      '<p style="font-size:11px;color:#555;margin-top:14px;">هذا الكشف صادر من نظام صيدليات د. هاني مشعل.</p>' +
+      '<button onclick="window.print()">طباعة</button></body></html>');
+    w.document.close();
+  }
+
   function mount() {
     var scr = $('scr-reports'); if (!scr || $('posAccCard')) return;
     var card = document.createElement('div');
@@ -3395,6 +3442,7 @@ window.__FIREBASE_CONFIG__ = {
     card.innerHTML = '<div class="card-title">الحسابات والآجل</div>' +
       '<div class="row-meta" style="margin-bottom:6px;">حد ائتمان لكل عميل، المستحق والمتاح، ودفعات. البيع الآجل بيتوقف لو عدّى الحد.</div>' +
       '<div id="posAccBody"></div>' +
+      '<div id="posAccStmt"></div>' +
       '<div class="fld-label" style="margin-top:10px;">عميل جديد</div>' +
       '<input class="fld-input" id="posAccName" placeholder="اسم العميل" />' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">' +
