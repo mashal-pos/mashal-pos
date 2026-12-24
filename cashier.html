@@ -3774,6 +3774,15 @@ window.__FIREBASE_CONFIG__ = {
     t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
   }, true);
 
+  /* ---------- سعر الشريط: تغليف دالة السعر الأصلية ---------- */
+  if (typeof window.unitPrice === 'function') {
+    var _hisUnitPrice = window.unitPrice;
+    window.unitPrice = function (d, unit) {
+      if (unit === 'شريط' && Number(d.stripPrice) > 0) return +Number(d.stripPrice).toFixed(2);
+      return _hisUnitPrice(d, unit);
+    };
+  }
+
   /* ---------- إظهار سعر الشريط في صف الفاتورة ---------- */
   function repaintRow(sel) {
     try {
