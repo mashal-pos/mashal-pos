@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script>window.__DATA_MODE__="api";window.__API_BASE__='https://mashal-pos-api.mashal-pos.workers.dev';window.__API_USER__='u-01';</script>
+
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>شاشة الصيدلي — صيدليات د. هاني مشعل</title>
@@ -700,6 +702,306 @@ window.__FIREBASE_CONFIG__ = {
   Store.onAuth = function (u) { if (u) { $('loginScreen').style.display = 'none'; boot(); } };
   if (Store.user) { $('loginScreen').style.display = 'none'; boot(); }
   window.__pharm = { renderList: renderList, renderPane: renderPane, select: function (n) { selected = (db().orders || []).filter(function (o) { return Number(o.order_no) === Number(n); })[0]; renderList(); renderPane(); }, open: openOrders };
+})();
+
+</script>
+<script>
+/* =====================================================================
+   طبقة البيانات الموحّدة (Adapter) — الواجهة بتتكلم مع DA بس
+   التنفيذ الحالي: Firebase. التنفيذ الجديد: Cloudflare Worker + D1.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var BASE = window.__API_BASE__ || '';
+  var TOKEN_KEY = 'mashal_api_token';
+  var USER_KEY = 'mashal_api_user';
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta'];
+
+  /* العمليات المدعومة على السيرفر (الـWorker) */
+  var CAPS = {
+    'items.write': true, 'items.price': true,
+    'invoices.write': true, 'invoices.delete': true,
+    'orders.write': true, 'returns.write': true,
+    'staff.write': true, 'deficits.settle': true,
+    'stock.write': true, 'notifications.write': true, 'shifts.write': true, 'meta.write': true
+  };
+
+  function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function setToken(t) { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  function user() { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { return null; } }
+  function setUser(u) { try { u ? localStorage.setItem(USER_KEY, JSON.stringify(u)) : localStorage.removeItem(USER_KEY); } catch (e) {} }
+
+  function req(path, opts) {
+    opts = opts || {};
+    var headers = { 'content-type': 'application/json' };
+    if (token()) headers.authorization = 'Bearer ' + token();
+    return fetch(BASE + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).then(function (r) {
+      return r.text().then(function (txt) {
+        var body = null;
+        try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { raw: txt }; }
+        if (!r.ok) {
+          var err = new Error((body && (body.error || body.message)) || ('HTTP ' + r.status));
+          err.status = r.status; err.body = body;
+          throw err;
+        }
+        return body;
+      });
+    });
+  }
+
+  /* ---------- Firebase (التنفيذ الحالي) ---------- */
+  var firebaseImpl = {
+    mode: 'firebase',
+    getAll: function () { return Promise.resolve(window.Store ? Store.read() : {}); },
+    getOne: function (coll, id) {
+      var d = window.Store ? Store.read() : {};
+      return Promise.resolve((d[coll] || []).filter(function (x) { return String(x.id || x.item_code || x.invoice_no || x.order_no) === String(id); })[0] || null);
+    },
+    write: function (db) { return Promise.resolve(window.Store ? Store.write(db) : null); },
+    op: function (action, payload) {
+      // في وضع Firebase العمليات بتتنفذ محليًا وبعدين Store.write
+      return Promise.reject(new Error('op غير مدعوم في وضع Firebase — استخدم write'));
+    },
+    login: function (email, pass) { return window.Auth ? Auth.signIn(email, pass) : Promise.reject(new Error('لا يوجد Auth')); },
+    logout: function () { return window.Auth ? Auth.signOut() : Promise.resolve(); },
+    exportAll: function () { return window.Store && Store.exportBackup ? Store.exportBackup() : Promise.resolve(null); },
+    supports: function (action) { return action ? true : true; }
+  };
+
+  /* ---------- Cloudflare API (التنفيذ الجديد) ---------- */
+  var apiImpl = {
+    mode: 'api',
+    login: function (username, password) {
+      return req('/api/login', { method: 'POST', body: { username: username, password: password } })
+        .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
+    },
+    logout: function () { setToken(''); setUser(null); return Promise.resolve(); },
+    me: function () { return user(); },
+    getAll: function () {
+      return req('/api/sync').then(function (data) {
+        var out = {};
+        COLLS.forEach(function (c) {
+          var rows = data[c] || [];
+          out[c] = rows.map(function (r) {
+            var o = {};
+            Object.keys(r).forEach(function (k) { o[k] = r[k]; });
+            if (c === 'items' && o.item_code) o._id = o.item_code;
+            if (c === 'stock' && o.id) o._id = o.id;
+            if (c === 'meta') o = { k: r.k, v: r.v };
+            return o;
+          });
+        });
+        if (!out.meta || !out.meta.length) out.meta = [];
+        return out;
+      });
+    },
+    getOne: function (coll, id) {
+      return apiImpl.getAll().then(function (d) {
+        return (d[coll] || []).filter(function (x) { return String(x._id || x.id || x.item_code) === String(id); })[0] || null;
+      });
+    },
+    write: function (db) { return Promise.reject(new Error('write ممنوع في وضع API — استخدم op')); },
+    op: function (action, payload) {
+      if (!CAPS[action]) return Promise.reject(new Error('العملية ' + action + ' مش مدعومة على السيرفر بعد'));
+      return req('/api/op', { method: 'POST', body: { action: action, payload: payload } });
+    },
+    exportAll: function () { return req('/api/export'); },
+    supports: function (action) { return !!CAPS[action]; }
+  };
+
+  var impl = (window.__DATA_MODE__ === 'api') ? apiImpl : firebaseImpl;
+
+  window.DA = {
+    mode: impl.mode,
+    getAll: function () { return impl.getAll(); },
+    getOne: function (c, i) { return impl.getOne(c, i); },
+    write: function (db) { return impl.write(db); },
+    op: function (a, p) { return impl.op(a, p); },
+    login: function (u, p) { return impl.login(u, p); },
+    logout: function () { return impl.logout(); },
+    me: function () { return impl.me ? impl.me() : null; },
+    exportAll: function () { return impl.exportAll(); },
+    supports: function (a) { return impl.supports(a); },
+    COLLS: COLLS
+  };
+})();
+
+</script>
+<script>
+/* =====================================================================
+   Store فوق الـAPI (Cloudflare Worker + D1) — بديل متوافق لواجهة Store
+   بيتفعّل بس لما __DATA_MODE__ = 'api'. في وضع Firebase ما بيعملش حاجة.
+   ===================================================================== */
+(function () {
+  'use strict';
+  if (window.__DATA_MODE__ !== 'api') return;
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta'];
+  var view = { items: [], stock: [], invoices: [], orders: [], prescriptions: [], returns: [], deficits: [], notifications: [], shifts: [], staff: [], meta: {} };
+  var listeners = [], readyResolve, ready = new Promise(function (r) { readyResolve = r; });
+  var pending = [];   // عمليات مش مدعومة على السيرفر بعد
+
+  function idOf(coll, o) {
+    if (!o) return '';
+    if (coll === 'items') return String(o.item_code || o._id || '');
+    if (coll === 'stock') return String(o._id || o.id || (o.item_code + '__' + o.branch_id + '__' + (o.batch_no || '')));
+    if (coll === 'invoices') return String(o.invoice_no || o._id || '');
+    if (coll === 'orders') return 'o-' + String(o.order_no);
+    if (coll === 'prescriptions') return 'rx-' + String(o.order_no);
+    if (coll === 'returns') return String(o.return_no || o._id || '');
+    if (coll === 'deficits') return String(o._id || o.id || (o.item_code + '__' + o.branch_id));
+    if (coll === 'notifications') return String(o.id || o._id || '');
+    if (coll === 'shifts') return String(o.shift_id || o._id || '');
+    if (coll === 'staff') return String(o.user_id || o._id || '');
+    return String(o._id || o.id || '');
+  }
+
+  function assemble() {
+    return {
+      items: view.items.slice(),
+      stock: view.stock.slice(),
+      invoices: view.invoices.slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); }),
+      orders: view.orders.slice().sort(function (a, b) { return Number(b.order_no || 0) - Number(a.order_no || 0); }),
+      prescriptions: view.prescriptions.slice(),
+      returns: view.returns.slice(),
+      deficits: view.deficits.slice(),
+      notifications: view.notifications.slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); }),
+      shifts: view.shifts.slice(),
+      staff: view.staff.slice(),
+      meta: view.meta || {},
+      customers: (view.customers || []).slice()
+    };
+  }
+  function notify() { listeners.forEach(function (f) { try { f(assemble()); } catch (e) {} }); }
+
+  function load() {
+    return DA.getAll().then(function (data) {
+      COLLS.forEach(function (c) {
+        if (c === 'meta') {
+          var m = {};
+          (data.meta || []).forEach(function (row) { if (row && row.k) m[row.k] = row.v; });
+          view.meta = m;
+        } else {
+          view[c] = (data[c] || []).slice();
+        }
+      });
+      notify();
+      readyResolve(assemble());
+      return assemble();
+    });
+  }
+
+  /* ---------- فرق الكتابة: كل مستند متغير → عملية على السيرفر ---------- */
+  function opFor(coll, doc, isDelete) {
+    if (coll === 'items') return DA.op('items.write', { item: doc, delete: !!isDelete });
+    if (coll === 'stock') return DA.op('stock.write', { stock: {
+      id: idOf('stock', doc), item_code: doc.item_code, branch_id: doc.branch_id, batch_no: doc.batch_no,
+      set_qty: Number(doc.qty) || 0, shelf: doc.shelf, drawer: doc.drawer, expiry_date: doc.expiry_date
+    } });
+    if (coll === 'shifts') return DA.op('shifts.write', { shift: doc.closed_at
+      ? { mode: 'close', shift_id: doc.shift_id, expected_cash: doc.expected_cash, counted_cash: doc.counted_cash, note: doc.handover_note || doc.note || '' }
+      : { mode: 'open', opening_cash: doc.opening_cash, shift_id: doc.shift_id, branch_id: doc.branch_id } });
+    if (coll === 'notifications') return DA.op('notifications.write', { notification: {
+      title: doc.title, reason: doc.reason, type: doc.type, user_id: doc.user_id, branch_id: doc.branch_id
+    } });
+    if (coll === 'meta') return DA.op('meta.write', { meta: doc });
+    if (coll === 'invoices') return DA.op('invoices.write', { invoice: doc });
+    if (coll === 'orders') return DA.op('orders.write', { order: doc });
+    if (coll === 'returns') return DA.op('returns.write', { ret: doc });
+    if (coll === 'staff') return DA.op('staff.write', { staff: doc });
+    return null;
+  }
+
+  function write(newDb) {
+    var ops = [];
+    COLLS.forEach(function (coll) {
+      if (coll === 'meta') return;
+      var next = (newDb[coll] || []).filter(function (o) { return o && !o._placeholder; });
+      var prev = view[coll] || [];
+      var prevById = {};
+      prev.forEach(function (o) { prevById[idOf(coll, o)] = o; });
+      next.forEach(function (o) {
+        var id = idOf(coll, o);
+        var old = prevById[id];
+        if (!old || JSON.stringify(old) !== JSON.stringify(o)) {
+          var p = opFor(coll, o, false);
+          if (p) ops.push(p); else pending.push({ coll: coll, doc: o });
+        }
+        delete prevById[id];
+      });
+      Object.keys(prevById).forEach(function (id) {
+        var p = opFor(coll, prevById[id], true);
+        if (p) ops.push(p); else pending.push({ coll: coll, del: id });
+      });
+    });
+    // تحديث محلي فوري
+    COLLS.forEach(function (c) { if (c !== 'meta' && newDb[c]) view[c] = newDb[c].slice(); });
+    if (newDb.meta) view.meta = newDb.meta;
+    notify();
+    if (!ops.length) return Promise.resolve({ ok: true, ops: 0, pending: pending.length });
+    return Promise.all(ops.map(function (p) { return p.catch(function (e) { pending.push({ error: String(e && e.message || e) }); }); }))
+      .then(function () { return { ok: true, ops: ops.length, pending: pending.length }; });
+  }
+
+  function deleteDoc(coll, id) {
+    if (coll === 'invoices') return DA.op('invoices.delete', { invoice_no: id });
+    return Promise.reject(new Error('الحذف في ' + coll + ' مش مدعوم على السيرفر بعد'));
+  }
+
+  var dbShim = {
+    collection: function (coll) {
+      return {
+        get: function () { return Promise.resolve({ forEach: function (f) { (view[coll] || []).forEach(function (o) { f({ id: idOf(coll, o), data: function () { return o; } }); }); } }); },
+        doc: function (id) {
+          return {
+            set: function (patch, opt) {
+              var arr = view[coll] = view[coll] || [];
+              var row = arr.filter(function (o) { return idOf(coll, o) === String(id); })[0];
+              if (row) Object.keys(patch).forEach(function (k) { row[k] = patch[k]; });
+              else { var n = {}; Object.keys(patch).forEach(function (k) { n[k] = patch[k]; }); n._id = id; arr.push(n); }
+              var p = opFor(coll, row || patch, false);
+              return p || Promise.resolve({ ok: true, local: true });
+            },
+            delete: function () { return deleteDoc(coll, id); },
+            get: function () { var r = (view[coll] || []).filter(function (o) { return idOf(coll, o) === String(id); })[0]; return Promise.resolve({ exists: !!r, data: function () { return r; } }); }
+          };
+        }
+      };
+    }
+  };
+
+  window.Store = {
+    key: 'meshaal_api_v1',
+    backend: 'api',
+    read: function () { return assemble(); },
+    write: write,
+    subscribe: function (fn) { if (typeof fn === 'function' && listeners.indexOf(fn) < 0) listeners.push(fn); },
+    ready: ready,
+    readyState: function () { return view.items.length >= 0; },
+    assignNumbers: function () { return Promise.resolve(); },
+    deleteDoc: deleteDoc,
+    exportBackup: function () { return DA.exportAll(); },
+    reload: load,
+    signIn: function (email, pass) {
+      var u = window.__API_USER__ || email || '';
+      return DA.login(u, pass);
+    },
+    signOut: function () { return DA.logout(); },
+    pending: function () { return pending.slice(); },
+    db: dbShim,
+    auth: { currentUser: function () { return DA.me(); } }
+  };
+
+  /* تسجيل دخول بالـAPI */
+  window.Auth = window.Auth || {};
+  window.Auth.signIn = function (email, pass) { return DA.login(email, pass); };
+  window.Auth.signOut = function () { return DA.logout(); };
+  window.Auth.currentUser = function () { return DA.me(); };
+
+  if (DA.me()) load();
 })();
 
 </script>
