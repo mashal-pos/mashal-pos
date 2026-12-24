@@ -27,19 +27,25 @@
       return (d && d.staff) || [];
     } catch (e) { return []; }
   }
-  /* الحسابات المشتركة: واحد لكل فرع، ونفس كلمة السر للاتنين */
+  /* الحسابات المشتركة: cashier1 للفرع الأول وcashier2 للفرع الثاني.
+     بنعدّل الحسابات الموجودة بالاسم — مفيش إنشاء ولا تغيير أسماء. */
   function targets() {
     var map = window.__API_CASHIER_USERS__ || { '1': 'cashier1', '2': 'cashier2' };
-    var rows = staffRows().filter(function (s) { return String(s.role) === 'cashier'; });
-    rows.sort(function (a, b) { return Number(a.branch_id || 1) - Number(b.branch_id || 1); });
-    return rows.map(function (r) {
-      var uname = map[String(r.branch_id || 1)] || String(r.username || '');
-      return { row: r, username: uname, branch: Number(r.branch_id || 1) };
+    var rows = staffRows();
+    var out = [];
+    [1, 2].forEach(function (br) {
+      var uname = String(map[String(br)] || ('cashier' + br));
+      var hit = rows.filter(function (s) { return String(s.username || '').toLowerCase() === uname.toLowerCase(); })[0];
+      if (!hit) {
+        hit = rows.filter(function (s) { return String(s.role) === 'cashier' && Number(s.branch_id || 1) === br; })[0];
+      }
+      out.push({ row: hit || null, username: hit ? String(hit.username || uname) : uname, branch: br, missing: !hit });
     });
+    return out;
   }
 
   function save() {
-    var list = targets();
+    var list = targets().filter(function (t) { return !!t.row; });
     if (!list.length) { status('مش لاقي حسابات الكاشير في البيانات.', 'err'); return; }
     var p1 = $('posCPNew') ? $('posCPNew').value : '';
     var p2 = $('posCPNew2') ? $('posCPNew2').value : '';
@@ -51,16 +57,18 @@
     var done = [];
     var chain = Promise.resolve();
     list.forEach(function (t) {
+      if (!t.row) return;
       chain = chain.then(function () {
         var payload = {
           staff: {
-            user_id: t.row.user_id, name: t.row.name, role: 'cashier', branch_id: t.branch,
-            username: t.username, active: 1, password: p1
+            user_id: t.row.user_id, name: t.row.name, role: t.row.role || 'cashier',
+            branch_id: t.row.branch_id || t.branch,
+            username: t.row.username, active: 1, password: p1
           }
         };
         return Promise.resolve(window.Store.op('staff.write', payload)).then(function (r) {
           if (r && r.ok === false) throw new Error((r.error || 'مرفوض') + ' — ' + t.username);
-          done.push('فرع ' + t.branch + ' (' + t.username + ')');
+          done.push('فرع ' + t.branch + ' (' + t.row.username + ')');
         });
       });
     });
@@ -75,6 +83,12 @@
     });
   }
 
+  function label(t) {
+    if (!t) return 'مش موجود';
+    if (!t.row) return t.username + ' — مش موجود في البيانات';
+    return t.username + ' — ' + (t.row.name || '');
+  }
+
   function mount() {
     var scr = $('scr-reports');
     if (!scr || $(CARD)) return;
@@ -86,9 +100,9 @@
       '<div class="card-title"><span>كلمة سر الكاشير</span></div>' +
       '<div class="row-meta" style="margin-bottom:6px;">الكاشير بيدخل بكلمة سر واحدة ويختار فرعه من شاشة الدخول. من هنا تحدد كلمة السر المشتركة للفرعين أو تغيّرها.</div>' +
       '<div class="perm-row" style="margin-bottom:4px;"><span>حساب الفرع الأول</span><span class="pill st-4">' +
-      esc(list[0] ? (list[0].username + ' — ' + list[0].row.name) : 'مش موجود') + '</span></div>' +
+      esc(label(list[0])) + '</span></div>' +
       '<div class="perm-row" style="margin-bottom:6px;"><span>حساب الفرع الثاني</span><span class="pill st-4">' +
-      esc(list[1] ? (list[1].username + ' — ' + list[1].row.name) : 'مش موجود') + '</span></div>' +
+      esc(label(list[1])) + '</span></div>' +
       '<label class="fld-label">كلمة السر الجديدة</label>' +
       '<input class="fld-input" id="posCPNew" type="password" autocomplete="new-password" placeholder="٦ حروف على الأقل" />' +
       '<label class="fld-label" style="margin-top:6px;">تأكيد كلمة السر</label>' +

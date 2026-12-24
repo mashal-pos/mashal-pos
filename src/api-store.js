@@ -210,14 +210,19 @@
       var u = '';
       /* شاشة الكاشير: حساب مشترك واحد ثابت — مفيش اختيار موظف ومفيش اسم مستخدم */
       if (window.__API_PAGE__ === 'cashier') {
-        /* الحساب المشترك حسب الفرع المختار في شاشة الدخول */
+        /* الكاشير: الحساب حسب الفرع المختار في تاب الدخول */
         var br = (typeof window.__cashierBranch === 'function') ? window.__cashierBranch() : 1;
-        var map = window.__API_CASHIER_USERS__ || {};
-        u = map[String(br)] || window.__API_USER__ || '';
+        var cmap = window.__API_BRANCH_USERS__ || window.__API_CASHIER_USERS__ || {};
+        u = cmap[String(br)] || window.__API_USER__ || '';
+      } else if (window.__API_PAGE__ === 'manager') {
+        /* المدير: الفرع الأول → manager، الفرع الثاني → cashier2 */
+        var mbr = (typeof window.__loginBranch === 'function') ? window.__loginBranch() : 1;
+        var mmap = window.__API_BRANCH_USERS__ || {};
+        u = mmap[String(mbr)] || window.__API_USER__ || '';
       } else {
-        try { u = localStorage.getItem('mashal_api_user_name') || ''; } catch (e) {}
-        if (!u && window.__apiUserName) u = window.__apiUserName();
-        if (!u) u = window.__API_USER__ || email || '';
+        /* الصيدلي: بيكتب اسم المستخدم بنفسه في تصميم محمد */
+        u = email || window.__API_USER__ || '';
+        if (window.__apiUserName) { var typed = window.__apiUserName(); if (typed) u = typed; }
       }
       return DA.login(u, pass).then(function (r) {
         return load().then(function () {

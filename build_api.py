@@ -17,15 +17,18 @@ CASHIER_USER = os.environ.get('API_CASHIER_USER', 'cashier1')
 # قرار محمد: فرعين — حساب مشترك لكل فرع بنفس كلمة السر
 CASHIER_USERS = {'1': os.environ.get('API_CASHIER_USER_1', 'cashier1'),
                  '2': os.environ.get('API_CASHIER_USER_2', 'cashier2')}
+MANAGER_BRANCH_USERS = {'1': os.environ.get('API_MANAGER_USER', 'manager'),
+                        '2': os.environ.get('API_CASHIER_USER_2', 'cashier2')}
 
 
 def flags_for(dst_html):
     user = CASHIER_USER if dst_html == 'cashier.html' else API_USER
     page = 'cashier' if dst_html == 'cashier.html' else ('pharmacist' if dst_html == 'pharmacist.html' else 'manager')
     import json as _json
+    bmap = MANAGER_BRANCH_USERS if page == 'manager' else CASHIER_USERS
     return ('<script>window.__DATA_MODE__="api";window.__API_BASE__=%r;window.__API_USER__=%r;window.__API_PAGE__=%r;'
-            'window.__API_CASHIER_USERS__=%s;</script>\n'
-            % (API_BASE, user, page, _json.dumps(CASHIER_USERS)))
+            'window.__API_CASHIER_USERS__=%s;window.__API_BRANCH_USERS__=%s;</script>\n'
+            % (API_BASE, user, page, _json.dumps(CASHIER_USERS), _json.dumps(bmap)))
 ADAPTER = '<script>\n' + rd('src/api-adapter.js') + '\n</script>\n'
 STORE = '<script>\n' + rd('src/api-store.js') + '\n</script>\n'
 API_LOGIN = '<script>\n' + rd('src/api-login.js') + '\n</script>\n'
