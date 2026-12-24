@@ -1416,7 +1416,17 @@ window.__FIREBASE_CONFIG__ = {
     return b;
   }
 
+  function allowed() {
+    if (window.POSPerms && !POSPerms.can('backup')) {
+      if (window.POSUser && POSUser.logBlocked) POSUser.logBlocked('النسخ الاحتياطي والاستيراد', 'محاولة من شاشة الصلاحيات');
+      else status('مش مسموح لك بالنسخ الاحتياطي — الصلاحية دي للمدير بس.', 'err');
+      return false;
+    }
+    return true;
+  }
+
   function download() {
+    if (!allowed()) return;
     try {
       var json = window.Store.exportBackup();
       var blob = new Blob([json], { type: 'application/json;charset=utf-8' });
@@ -1497,7 +1507,7 @@ window.__FIREBASE_CONFIG__ = {
     file.style.display = 'none';
     file.id = 'posBackupFile';
     file.addEventListener('change', function () {
-      if (file.files && file.files[0]) preview(file.files[0]);
+      if (file.files && file.files[0]) { if (allowed()) preview(file.files[0]); }
       file.value = '';
     });
     pick.addEventListener('click', function () { file.click(); });
@@ -1514,6 +1524,166 @@ window.__FIREBASE_CONFIG__ = {
   window.POSBackup = { build: build, download: download };
   setInterval(build, 900);
   if (document.readyState !== 'loading') build(); else document.addEventListener('DOMContentLoaded', build);
+})();
+
+</script>
+<script>
+/* =====================================================================
+   طبقة الصلاحيات — منع فعلي على الشاشات
+   القواعد زي ما هي معروضة في شاشة محمد:
+     تعديل الأسعار      → manager
+     حذف الفواتير        → manager
+     عرض صورة الوصفة     → manager + pharmacist
+   المستخدم الحالي بيتحدد من localStorage (meshaal_active_user = user_id)
+   وبيرجع لصف db.users اللي فيه role.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var KEY = 'meshaal_active_user';
+
+  var RULES = {
+    price_edit: ['manager'],
+    invoice_delete: ['manager'],
+    rx_view: ['manager', 'pharmacist'],
+    backup: ['manager']
+  };
+
+  function users() {
+    try {
+      var d = window.Store && Store.read ? Store.read() : null;
+      return (d && d.users) || [];
+    } catch (e) { return []; }
+  }
+  function activeId() {
+    try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; }
+  }
+  function setActive(id) {
+    try { localStorage.setItem(KEY, String(id || '')); } catch (e) {}
+  }
+  function current() {
+    var id = activeId();
+    if (!id) return null;
+    return users().filter(function (u) { return String(u.user_id) === id; })[0] || null;
+  }
+  function role() { var u = current(); return u ? String(u.role || '') : ''; }
+  function isManagerApp() {
+    return !!document.getElementById('btnSavePerms') || !!document.getElementById('permMatrixCard');
+  }
+  function can(action) {
+    var allowed = RULES[action];
+    if (!allowed) return true;
+    var r = role();
+    if (!r) return isManagerApp();     // تطبيق المدير داخل بحساب الموظفين → مدير؛ الكاشير لازم يختار مستخدم
+    return allowed.indexOf(r) >= 0;
+  }
+  function denyMessage(action) {
+    var label = { price_edit: 'تعديل الأسعار', invoice_delete: 'حذف الفواتير', rx_view: 'عرض صورة الوصفة', backup: 'النسخ الاحتياطي والاستيراد' }[action] || 'العملية';
+    return 'مش مسموح لك بـ' + label + ' — الصلاحية دي للمدير بس.';
+  }
+  function guard(action, fn) {
+    if (can(action)) return fn();
+    if (window.POSBridge && POSBridge.toast) POSBridge.toast(denyMessage(action));
+    else alert(denyMessage(action));
+    return false;
+  }
+
+  window.POSPerms = {
+    RULES: RULES, users: users, current: current, role: role, setActive: setActive,
+    activeId: activeId, can: can, guard: guard, denyMessage: denyMessage
+  };
+})();
+
+</script>
+<script>
+/* =====================================================================
+   عرض صورة الوصفة في تفاصيل الطلب (المدير) — مقيّد بالصلاحية
+   الوصفة بقت في مجموعة مستقلة: prescriptions/rx-<order_no>
+   ===================================================================== */
+(function () {
+  'use strict';
+  var BOX = 'posRxCard';
+
+  function orders() {
+    try { var d = window.Store && Store.read ? Store.read() : null; return (d && d.orders) || []; } catch (e) { return []; }
+  }
+  function currentNo() {
+    var el = document.querySelector('#orderDetailBox .card-title span');
+    if (!el) return 0;
+    var m = /(\d+)/.exec(el.textContent || '');
+    return m ? Number(m[1]) : 0;
+  }
+  function hasRx(no) {
+    var o = orders().filter(function (x) { return Number(x.order_no) === Number(no); })[0];
+    return !!(o && o.has_rx);
+  }
+  function modal(html) {
+    var old = document.getElementById('posRxModal');
+    if (old) old.remove();
+    var m = document.createElement('div');
+    m.id = 'posRxModal';
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(4,10,22,.78);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    m.addEventListener('click', function (e) { if (e.target === m) m.remove(); });
+    var c = document.createElement('div');
+    c.style.cssText = 'background:#fff;border-radius:14px;padding:12px;max-width:92vw;max-height:88vh;overflow:auto;';
+    c.innerHTML = html;
+    m.appendChild(c);
+    document.body.appendChild(m);
+    return m;
+  }
+
+  function open(no) {
+    if (window.POSPerms && !POSPerms.can('rx_view')) {
+      if (window.POSUser && POSUser.logBlocked) POSUser.logBlocked('عرض صورة الوصفة', 'طلب #' + no);
+      else alert('مش مسموح لك بعرض صورة الوصفة.');
+      return;
+    }
+    var loading = modal('<div style="font-size:13px;font-weight:800;">بجيب الوصفة…</div>');
+    try {
+      window.Store.db.collection('prescriptions').doc('rx-' + no).get().then(function (snap) {
+        loading.remove();
+        if (!snap.exists || !snap.data().image) { modal('<div style="font-size:13px;font-weight:800;">مفيش صورة وصفة محفوظة للطلب #' + no + '.</div>'); return; }
+        var d = snap.data();
+        modal('<div style="font-size:13px;font-weight:800;margin-bottom:8px;">وصفة الطلب #' + no + (d.note ? ' — ' + d.note : '') + '</div>' +
+          '<img src="' + d.image + '" style="max-width:80vw;max-height:70vh;border-radius:10px;border:1px solid #ddd;" />' +
+          '<div style="margin-top:8px;"><button type="button" class="btn-main btn-outline" onclick="document.getElementById(\'posRxModal\').remove()">إغلاق</button></div>');
+      }).catch(function (e) {
+        loading.remove();
+        modal('<div style="font-size:13px;font-weight:800;color:#B42318;">تعذر جلب الوصفة: ' + ((e && e.code) || 'خطأ') + '</div>');
+      });
+    } catch (e) {
+      loading.remove();
+      modal('<div style="font-size:13px;font-weight:800;color:#B42318;">تعذر جلب الوصفة.</div>');
+    }
+  }
+
+  function ensure() {
+    var box = document.getElementById('orderDetailBox');
+    if (!box) return;
+    var no = currentNo();
+    if (!no || !hasRx(no)) {
+      var old = document.getElementById(BOX);
+      if (old) old.remove();
+      return;
+    }
+    if (document.getElementById(BOX)) return;
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.id = BOX;
+    card.innerHTML = '<div class="card-title"><span>صورة الوصفة</span></div>' +
+      '<div style="font-size:11.5px;font-weight:700;color:#555;margin-bottom:6px;">الوصفة متاحة للمدير والصيدلي فقط.</div>';
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-main btn-navy';
+    b.style.cssText = 'width:100%;';
+    b.id = 'posRxOpen';
+    b.textContent = '📄 عرض صورة الوصفة';
+    b.addEventListener('click', function () { open(no); });
+    card.appendChild(b);
+    box.appendChild(card);
+  }
+
+  window.POSRx = { open: open, ensure: ensure };
+  setInterval(ensure, 900);
 })();
 
 </script>
@@ -1845,12 +2015,19 @@ window.__FIREBASE_CONFIG__ = {
       askReason('سبب تعديل الصنف «' + ar + '»', function (reason) {
         var t = findItem(code);
         if (!t) return;
+        var newCost = Number(val('ei_cost')) || 0, newSell = Number(val('ei_sell')) || 0;
+        if ((newCost !== Number(t.cost_price || 0) || newSell !== Number(t.sell_price || 0))
+            && window.POSPerms && !POSPerms.can('price_edit')) {
+          if (window.POSUser && POSUser.logBlocked) POSUser.logBlocked('تعديل الأسعار', 'صنف #' + code);
+          else toast('مش مسموح لك بتعديل الأسعار — الصلاحية دي للمدير بس.');
+          return;
+        }
         var before = t.name_ar + ' • ' + money2(t.sell_price) + ' • ' + (t.cat || 'أدوية');
         t.barcode = val('ei_barcode'); t.name_ar = ar; t.name_en = val('ei_en');
         t.active_ing = val('ei_active'); t.form = val('ei_form'); t.strength = val('ei_strength');
         t.pack_size = val('ei_pack'); t.cat = val('ei_cat') || t.cat || 'أدوية';
         t.unit = val('ei_unit') || 'علبة';
-        t.cost_price = Number(val('ei_cost')) || 0; t.sell_price = Number(val('ei_sell')) || 0;
+        t.cost_price = newCost; t.sell_price = newSell;
         t.min_stock = Number(val('ei_min')) || 0;
         t.requires_rx = val('ei_rx') || 'لا'; t.controlled = val('ei_ctrl') || 'لا';
         pushNotif('تعديل صنف: ' + ar + ' (#' + code + ')', reason + ' • قبل: ' + before + ' • بعد: ' + ar + ' • ' + money2(t.sell_price) + ' • ' + t.cat, 1, 'item');

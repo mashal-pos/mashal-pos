@@ -2649,7 +2649,17 @@ window.__FIREBASE_CONFIG__ = {
     return b;
   }
 
+  function allowed() {
+    if (window.POSPerms && !POSPerms.can('backup')) {
+      if (window.POSUser && POSUser.logBlocked) POSUser.logBlocked('النسخ الاحتياطي والاستيراد', 'محاولة من شاشة الصلاحيات');
+      else status('مش مسموح لك بالنسخ الاحتياطي — الصلاحية دي للمدير بس.', 'err');
+      return false;
+    }
+    return true;
+  }
+
   function download() {
+    if (!allowed()) return;
     try {
       var json = window.Store.exportBackup();
       var blob = new Blob([json], { type: 'application/json;charset=utf-8' });
@@ -2730,7 +2740,7 @@ window.__FIREBASE_CONFIG__ = {
     file.style.display = 'none';
     file.id = 'posBackupFile';
     file.addEventListener('change', function () {
-      if (file.files && file.files[0]) preview(file.files[0]);
+      if (file.files && file.files[0]) { if (allowed()) preview(file.files[0]); }
       file.value = '';
     });
     pick.addEventListener('click', function () { file.click(); });
@@ -2747,6 +2757,317 @@ window.__FIREBASE_CONFIG__ = {
   window.POSBackup = { build: build, download: download };
   setInterval(build, 900);
   if (document.readyState !== 'loading') build(); else document.addEventListener('DOMContentLoaded', build);
+})();
+
+</script>
+<script>
+/* =====================================================================
+   طبقة الصلاحيات — منع فعلي على الشاشات
+   القواعد زي ما هي معروضة في شاشة محمد:
+     تعديل الأسعار      → manager
+     حذف الفواتير        → manager
+     عرض صورة الوصفة     → manager + pharmacist
+   المستخدم الحالي بيتحدد من localStorage (meshaal_active_user = user_id)
+   وبيرجع لصف db.users اللي فيه role.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var KEY = 'meshaal_active_user';
+
+  var RULES = {
+    price_edit: ['manager'],
+    invoice_delete: ['manager'],
+    rx_view: ['manager', 'pharmacist'],
+    backup: ['manager']
+  };
+
+  function users() {
+    try {
+      var d = window.Store && Store.read ? Store.read() : null;
+      return (d && d.users) || [];
+    } catch (e) { return []; }
+  }
+  function activeId() {
+    try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; }
+  }
+  function setActive(id) {
+    try { localStorage.setItem(KEY, String(id || '')); } catch (e) {}
+  }
+  function current() {
+    var id = activeId();
+    if (!id) return null;
+    return users().filter(function (u) { return String(u.user_id) === id; })[0] || null;
+  }
+  function role() { var u = current(); return u ? String(u.role || '') : ''; }
+  function isManagerApp() {
+    return !!document.getElementById('btnSavePerms') || !!document.getElementById('permMatrixCard');
+  }
+  function can(action) {
+    var allowed = RULES[action];
+    if (!allowed) return true;
+    var r = role();
+    if (!r) return isManagerApp();     // تطبيق المدير داخل بحساب الموظفين → مدير؛ الكاشير لازم يختار مستخدم
+    return allowed.indexOf(r) >= 0;
+  }
+  function denyMessage(action) {
+    var label = { price_edit: 'تعديل الأسعار', invoice_delete: 'حذف الفواتير', rx_view: 'عرض صورة الوصفة', backup: 'النسخ الاحتياطي والاستيراد' }[action] || 'العملية';
+    return 'مش مسموح لك بـ' + label + ' — الصلاحية دي للمدير بس.';
+  }
+  function guard(action, fn) {
+    if (can(action)) return fn();
+    if (window.POSBridge && POSBridge.toast) POSBridge.toast(denyMessage(action));
+    else alert(denyMessage(action));
+    return false;
+  }
+
+  window.POSPerms = {
+    RULES: RULES, users: users, current: current, role: role, setActive: setActive,
+    activeId: activeId, can: can, guard: guard, denyMessage: denyMessage
+  };
+})();
+
+</script>
+<script>
+/* =====================================================================
+   عرض صورة الوصفة في تفاصيل الطلب (المدير) — مقيّد بالصلاحية
+   الوصفة بقت في مجموعة مستقلة: prescriptions/rx-<order_no>
+   ===================================================================== */
+(function () {
+  'use strict';
+  var BOX = 'posRxCard';
+
+  function orders() {
+    try { var d = window.Store && Store.read ? Store.read() : null; return (d && d.orders) || []; } catch (e) { return []; }
+  }
+  function currentNo() {
+    var el = document.querySelector('#orderDetailBox .card-title span');
+    if (!el) return 0;
+    var m = /(\d+)/.exec(el.textContent || '');
+    return m ? Number(m[1]) : 0;
+  }
+  function hasRx(no) {
+    var o = orders().filter(function (x) { return Number(x.order_no) === Number(no); })[0];
+    return !!(o && o.has_rx);
+  }
+  function modal(html) {
+    var old = document.getElementById('posRxModal');
+    if (old) old.remove();
+    var m = document.createElement('div');
+    m.id = 'posRxModal';
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(4,10,22,.78);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    m.addEventListener('click', function (e) { if (e.target === m) m.remove(); });
+    var c = document.createElement('div');
+    c.style.cssText = 'background:#fff;border-radius:14px;padding:12px;max-width:92vw;max-height:88vh;overflow:auto;';
+    c.innerHTML = html;
+    m.appendChild(c);
+    document.body.appendChild(m);
+    return m;
+  }
+
+  function open(no) {
+    if (window.POSPerms && !POSPerms.can('rx_view')) {
+      if (window.POSUser && POSUser.logBlocked) POSUser.logBlocked('عرض صورة الوصفة', 'طلب #' + no);
+      else alert('مش مسموح لك بعرض صورة الوصفة.');
+      return;
+    }
+    var loading = modal('<div style="font-size:13px;font-weight:800;">بجيب الوصفة…</div>');
+    try {
+      window.Store.db.collection('prescriptions').doc('rx-' + no).get().then(function (snap) {
+        loading.remove();
+        if (!snap.exists || !snap.data().image) { modal('<div style="font-size:13px;font-weight:800;">مفيش صورة وصفة محفوظة للطلب #' + no + '.</div>'); return; }
+        var d = snap.data();
+        modal('<div style="font-size:13px;font-weight:800;margin-bottom:8px;">وصفة الطلب #' + no + (d.note ? ' — ' + d.note : '') + '</div>' +
+          '<img src="' + d.image + '" style="max-width:80vw;max-height:70vh;border-radius:10px;border:1px solid #ddd;" />' +
+          '<div style="margin-top:8px;"><button type="button" class="btn-main btn-outline" onclick="document.getElementById(\'posRxModal\').remove()">إغلاق</button></div>');
+      }).catch(function (e) {
+        loading.remove();
+        modal('<div style="font-size:13px;font-weight:800;color:#B42318;">تعذر جلب الوصفة: ' + ((e && e.code) || 'خطأ') + '</div>');
+      });
+    } catch (e) {
+      loading.remove();
+      modal('<div style="font-size:13px;font-weight:800;color:#B42318;">تعذر جلب الوصفة.</div>');
+    }
+  }
+
+  function ensure() {
+    var box = document.getElementById('orderDetailBox');
+    if (!box) return;
+    var no = currentNo();
+    if (!no || !hasRx(no)) {
+      var old = document.getElementById(BOX);
+      if (old) old.remove();
+      return;
+    }
+    if (document.getElementById(BOX)) return;
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.id = BOX;
+    card.innerHTML = '<div class="card-title"><span>صورة الوصفة</span></div>' +
+      '<div style="font-size:11.5px;font-weight:700;color:#555;margin-bottom:6px;">الوصفة متاحة للمدير والصيدلي فقط.</div>';
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-main btn-navy';
+    b.style.cssText = 'width:100%;';
+    b.id = 'posRxOpen';
+    b.textContent = '📄 عرض صورة الوصفة';
+    b.addEventListener('click', function () { open(no); });
+    card.appendChild(b);
+    box.appendChild(card);
+  }
+
+  window.POSRx = { open: open, ensure: ensure };
+  setInterval(ensure, 900);
+})();
+
+</script>
+<script>
+/* =====================================================================
+   اختيار المستخدم على جهاز الكاشير + تسجيل المحاولات الممنوعة
+   إضافة فقط بكلاسات محمد — مفيش تعديل على التصميم.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var ROLE_AR = {
+    manager: 'مدير', pharmacist: 'صيدلي', cashier: 'كاشير',
+    storekeeper: 'أمين مخزن', accountant: 'محاسب', delegate: 'مندوب'
+  };
+  var MODAL_ID = 'posUserModal';
+  var CHIP_ID = 'posUserChip';
+
+  function users() {
+    try { var d = window.Store && Store.read ? Store.read() : null; return (d && d.users) || []; } catch (e) { return []; }
+  }
+  function roleAr(r) { return ROLE_AR[String(r)] || String(r || ''); }
+  function activeId() { try { return localStorage.getItem('meshaal_active_user') || ''; } catch (e) { return ''; } }
+  function setActive(id) { try { localStorage.setItem('meshaal_active_user', String(id || '')); } catch (e) {} }
+  function current() {
+    var id = activeId(); if (!id) return null;
+    return users().filter(function (u) { return String(u.user_id) === id; })[0] || null;
+  }
+
+  function toast(msg) {
+    var t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#091326;color:#fff;' +
+      'padding:10px 18px;border-radius:10px;font-size:13px;font-weight:800;z-index:99999;box-shadow:0 6px 20px rgba(0,0,0,.3);';
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 3200);
+  }
+
+  /* تسجيل أي محاولة ممنوعة في الإشعارات (بالسبب والوقت والفرع) */
+  function logBlocked(action, detail) {
+    var u = current();
+    var name = u ? u.name : 'غير معروف';
+    var role = u ? roleAr(u.role) : '—';
+    try {
+      var db = window.Store && Store.read ? Store.read() : null;
+      if (db) {
+        if (!Array.isArray(db.notifications)) db.notifications = [];
+        db.notifications.unshift({
+          id: 'N-' + Date.now(),
+          title: 'محاولة غير مسموحة: ' + action,
+          reason: (detail ? detail + ' • ' : '') + 'المستخدم: ' + name + ' (' + role + ') • الوقت: ' + new Date().toISOString().slice(0, 16).replace('T', ' '),
+          branch_id: (u && u.branch_id) || 1,
+          user_id: u ? u.user_id : '',
+          created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          type: 'denied'
+        });
+        db.notifications = db.notifications.slice(0, 60);
+        window.Store.write(db);
+      }
+    } catch (e) {}
+    toast('مش مسموح لك بـ' + action + ' — الصلاحية دي للمدير.');
+  }
+
+  function closeModal() {
+    var m = document.getElementById(MODAL_ID);
+    if (m) m.remove();
+  }
+
+  function openModal(force) {
+    if (document.getElementById(MODAL_ID)) return;
+    var list = users();
+    var m = document.createElement('div');
+    m.id = MODAL_ID;
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(4,10,22,.72);z-index:99998;display:flex;align-items:center;justify-content:center;padding:18px;';
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.style.cssText = 'width:100%;max-width:420px;max-height:80vh;overflow:auto;background:#fff;border-radius:14px;padding:14px;';
+    card.innerHTML = '<div class="card-title"><span>مين اللي على الجهاز؟</span></div>' +
+      '<div style="font-size:11.5px;font-weight:700;color:#555;margin-bottom:8px;">اختر اسمك — الصلاحيات بتتطبق على اختيارك.</div>';
+    if (!list.length) {
+      var e = document.createElement('div');
+      e.style.cssText = 'font-size:12px;font-weight:800;color:#B42318;';
+      e.textContent = 'مفيش مستخدمين في البيانات. لازم المدير يضيف الموظفين الأول.';
+      card.appendChild(e);
+    }
+    list.forEach(function (u) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-main ' + (String(u.user_id) === activeId() ? 'btn-green' : 'btn-outline');
+      b.style.cssText = 'margin:5px 0;width:100%;';
+      b.textContent = u.name + ' — ' + roleAr(u.role);
+      b.addEventListener('click', function () {
+        setActive(u.user_id);
+        closeModal();
+        renderChip();
+        toast('أهلاً ' + u.name + ' — الصلاحيات: ' + roleAr(u.role));
+      });
+      card.appendChild(b);
+    });
+    if (!force) {
+      var skip = document.createElement('button');
+      skip.type = 'button';
+      skip.className = 'btn-main btn-outline';
+      skip.style.cssText = 'margin:8px 0 0;width:100%;';
+      skip.textContent = 'لاحقًا';
+      skip.addEventListener('click', closeModal);
+      card.appendChild(skip);
+    }
+    m.appendChild(card);
+    document.body.appendChild(m);
+  }
+
+  function renderChip() {
+    var bar = document.querySelector('.top-system-bar');
+    if (!bar) return;
+    var u = current();
+    var chip = document.getElementById(CHIP_ID);
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.id = CHIP_ID;
+      chip.style.cssText = 'background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);' +
+        'border-radius:999px;padding:5px 12px;font-size:11.5px;font-weight:800;cursor:pointer;';
+      chip.addEventListener('click', function () { openModal(true); });
+      bar.appendChild(chip);
+    }
+    chip.textContent = u ? (u.name + ' • ' + roleAr(u.role)) : 'اختر المستخدم';
+  }
+
+  var tries2 = 0;
+  function ensure() {
+    renderChip();
+    if (activeId()) return;
+    if (!users().length) {                      // البيانات لسه بتحمّل
+      tries2++;
+      if (tries2 < 25) setTimeout(ensure, 800);
+      return;
+    }
+    openModal(false);
+  }
+
+  window.POSUser = {
+    current: current, setActive: setActive, activeId: activeId, users: users,
+    roleAr: roleAr, logBlocked: logBlocked, toast: toast, open: openModal, ensure: ensure
+  };
+
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (document.querySelector('.top-system-bar')) { ensure(); clearInterval(iv); }
+    else if (tries > 40) clearInterval(iv);
+  }, 400);
 })();
 
 </script>
