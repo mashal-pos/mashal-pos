@@ -1,0 +1,123 @@
+/* =====================================================================
+   طبقة البيانات الموحّدة (Adapter) — الواجهة بتتكلم مع DA بس
+   التنفيذ الحالي: Firebase. التنفيذ الجديد: Cloudflare Worker + D1.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var BASE = window.__API_BASE__ || '';
+  var TOKEN_KEY = 'mashal_api_token';
+  var USER_KEY = 'mashal_api_user';
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'meta'];
+
+  /* العمليات المدعومة على السيرفر (الـWorker) */
+  var CAPS = {
+    'items.write': true, 'items.price': true,
+    'invoices.write': true, 'invoices.delete': true,
+    'orders.write': true, 'returns.write': true,
+    'staff.write': true, 'deficits.settle': true,
+    'stock.write': false, 'notifications.write': false, 'shifts.write': false, 'meta.write': false
+  };
+
+  function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function setToken(t) { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  function user() { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { return null; } }
+  function setUser(u) { try { u ? localStorage.setItem(USER_KEY, JSON.stringify(u)) : localStorage.removeItem(USER_KEY); } catch (e) {} }
+
+  function req(path, opts) {
+    opts = opts || {};
+    var headers = { 'content-type': 'application/json' };
+    if (token()) headers.authorization = 'Bearer ' + token();
+    return fetch(BASE + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).then(function (r) {
+      return r.text().then(function (txt) {
+        var body = null;
+        try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { raw: txt }; }
+        if (!r.ok) {
+          var err = new Error((body && (body.error || body.message)) || ('HTTP ' + r.status));
+          err.status = r.status; err.body = body;
+          throw err;
+        }
+        return body;
+      });
+    });
+  }
+
+  /* ---------- Firebase (التنفيذ الحالي) ---------- */
+  var firebaseImpl = {
+    mode: 'firebase',
+    getAll: function () { return Promise.resolve(window.Store ? Store.read() : {}); },
+    getOne: function (coll, id) {
+      var d = window.Store ? Store.read() : {};
+      return Promise.resolve((d[coll] || []).filter(function (x) { return String(x.id || x.item_code || x.invoice_no || x.order_no) === String(id); })[0] || null);
+    },
+    write: function (db) { return Promise.resolve(window.Store ? Store.write(db) : null); },
+    op: function (action, payload) {
+      // في وضع Firebase العمليات بتتنفذ محليًا وبعدين Store.write
+      return Promise.reject(new Error('op غير مدعوم في وضع Firebase — استخدم write'));
+    },
+    login: function (email, pass) { return window.Auth ? Auth.signIn(email, pass) : Promise.reject(new Error('لا يوجد Auth')); },
+    logout: function () { return window.Auth ? Auth.signOut() : Promise.resolve(); },
+    exportAll: function () { return window.Store && Store.exportBackup ? Store.exportBackup() : Promise.resolve(null); },
+    supports: function (action) { return action ? true : true; }
+  };
+
+  /* ---------- Cloudflare API (التنفيذ الجديد) ---------- */
+  var apiImpl = {
+    mode: 'api',
+    login: function (username, password) {
+      return req('/api/login', { method: 'POST', body: { username: username, password: password } })
+        .then(function (r) { setToken(r.token); setUser(r.user || null); return r; });
+    },
+    logout: function () { setToken(''); setUser(null); return Promise.resolve(); },
+    me: function () { return user(); },
+    getAll: function () {
+      return req('/api/sync').then(function (data) {
+        var out = {};
+        COLLS.forEach(function (c) {
+          var rows = data[c] || [];
+          out[c] = rows.map(function (r) {
+            var o = {};
+            Object.keys(r).forEach(function (k) { o[k] = r[k]; });
+            if (c === 'items' && o.item_code) o._id = o.item_code;
+            if (c === 'stock' && o.id) o._id = o.id;
+            if (c === 'meta') o = { k: r.k, v: r.v };
+            return o;
+          });
+        });
+        if (!out.meta || !out.meta.length) out.meta = [];
+        return out;
+      });
+    },
+    getOne: function (coll, id) {
+      return apiImpl.getAll().then(function (d) {
+        return (d[coll] || []).filter(function (x) { return String(x._id || x.id || x.item_code) === String(id); })[0] || null;
+      });
+    },
+    write: function (db) { return Promise.reject(new Error('write ممنوع في وضع API — استخدم op')); },
+    op: function (action, payload) {
+      if (!CAPS[action]) return Promise.reject(new Error('العملية ' + action + ' مش مدعومة على السيرفر بعد'));
+      return req('/api/op', { method: 'POST', body: { action: action, payload: payload } });
+    },
+    exportAll: function () { return req('/api/export'); },
+    supports: function (action) { return !!CAPS[action]; }
+  };
+
+  var impl = (window.__DATA_MODE__ === 'api') ? apiImpl : firebaseImpl;
+
+  window.DA = {
+    mode: impl.mode,
+    getAll: function () { return impl.getAll(); },
+    getOne: function (c, i) { return impl.getOne(c, i); },
+    write: function (db) { return impl.write(db); },
+    op: function (a, p) { return impl.op(a, p); },
+    login: function (u, p) { return impl.login(u, p); },
+    logout: function () { return impl.logout(); },
+    me: function () { return impl.me ? impl.me() : null; },
+    exportAll: function () { return impl.exportAll(); },
+    supports: function (a) { return impl.supports(a); },
+    COLLS: COLLS
+  };
+})();
