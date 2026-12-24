@@ -3206,35 +3206,54 @@ window.__FIREBASE_CONFIG__ = {
     if ($('posCreditCust')) { $('posCreditCust').value = ''; updateHint(); }
   }
 
-  function wrapSave() {
-    if (!window.__bridge || !window.__bridge.doSave || window.__bridge.__creditWrapped) return;
-    var orig = window.__bridge.doSave;
-    window.__bridge.doSave = function (delivery) {
-      var sel = $('posCreditCust');
-      var c = sel && sel.value ? custById(sel.value) : null;
-      if (!c) return orig.apply(this, arguments);
+  function creditSel() {
+    var sel = $('posCreditCust');
+    return sel && sel.value ? custById(sel.value) : null;
+  }
+
+  /* اعتراض الحفظ: (١) منع لو عدّى الحد قبل أي كتابة، (٢) لصق الآجل بعد الحفظ */
+  function wrapStore() {
+    var S = store();
+    if (!S || !S.write || S.__creditWrapped) return;
+    var origWrite = S.write;
+    S.write = function (newDb) {
+      var c = creditSel();
+      if (!c) return origWrite.apply(this, arguments);
+      var before = {};
+      try { (S.read().invoices || []).forEach(function (i) { before[i.invoice_no] = 1; }); } catch (e) {}
+      var r = origWrite.apply(this, arguments);
+      try {
+        var inv = (S.read().invoices || []).filter(function (i) { return !before[i.invoice_no]; })[0];
+        if (inv) {
+          applyCredit(inv, c);
+          notify('اتسجلت آجل على ' + c.name + ' — المستحق ' + money(c.balance));
+        }
+      } catch (e) {}
+      return r;
+    };
+    S.__creditWrapped = true;
+  }
+
+  function guardClick() {
+    var saveBtn = document.querySelector('[data-action="save"]');
+    if (!saveBtn || saveBtn.__creditGuard) return;
+    saveBtn.addEventListener('click', function (ev) {
+      var c = creditSel();
+      if (!c) return;
       var total = cartTotal();
       var rem = num(c.credit_limit) - num(c.balance);
       if (total > rem + 1e-9) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
         notify('مرفوض: ' + c.name + ' متبقي له ' + money(Math.max(0, rem)) + ' والمطلوب ' + money(total));
-        return;
       }
-      var before = {};
-      (store().read().invoices || []).forEach(function (i) { before[i.invoice_no] = 1; });
-      var r = orig.apply(this, arguments);
-      var inv = (store().read().invoices || []).filter(function (i) { return !before[i.invoice_no]; })[0];
-      if (inv) {
-        applyCredit(inv, c);
-        notify('اتسجلت آجل على ' + c.name + ' — المستحق ' + money(c.balance));
-      }
-      return r;
-    };
-    window.__bridge.__creditWrapped = true;
+    }, true);
+    saveBtn.__creditGuard = true;
   }
 
   function mount() {
     var saveBtn = document.querySelector('[data-action="save"]');
-    if (!saveBtn || $('posCreditBox')) { wrapSave(); return; }
+    if (!saveBtn || $('posCreditBox')) { wrapStore(); guardClick(); return; }
     var box = document.createElement('div');
     box.id = 'posCreditBox';
     box.style.cssText = 'margin:6px 0 2px;';
@@ -3245,11 +3264,12 @@ window.__FIREBASE_CONFIG__ = {
     $('posCreditCust').addEventListener('change', updateHint);
     $('posCreditCust').addEventListener('focus', function () { loadCustomers(); });
     loadCustomers();
-    wrapSave();
+    wrapStore();
+    guardClick();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
-  setTimeout(mount, 1200); setTimeout(mount, 3000); setTimeout(wrapSave, 5000);
+  setTimeout(mount, 1200); setTimeout(mount, 3000); setTimeout(function(){ wrapStore(); guardClick(); }, 5000); setTimeout(function(){ wrapStore(); guardClick(); }, 9000);
   window.POSCreditPay = { mount: mount, load: loadCustomers, customers: function () { return custs; } };
 })();
 
