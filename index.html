@@ -1740,6 +1740,181 @@ window.__FIREBASE_CONFIG__ = {
 </script>
 <script>
 /* =====================================================================
+   استيراد الأصناف من ملف CSV — شاشة المدير (المخزون)
+   إضافة فقط بكلاسات محمد — مفيش تعديل على التصميم.
+   الأعمدة المتوقعة (أي ترتيب، بالاسم في أول صف):
+   item_code,barcode,name_ar,name_en,active_ing,form,strength,pack_size,cat,unit,
+   cost_price,sell_price,min_stock,qty,batch_no,expiry_date
+   ===================================================================== */
+(function () {
+  'use strict';
+  var CARD = 'posImportCard';
+
+  function $(id) { return document.getElementById(id); }
+  function num(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')); return isNaN(n) ? 0 : n; }
+  function txt(v) { return String(v == null ? '' : v).trim(); }
+
+  function parseCSV(text) {
+    var rows = [], row = [], cell = '', q = false;
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (q) {
+        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (c === '"') { q = false; }
+        else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === ',' || c === ';' || c === '\t') { row.push(cell); cell = ''; }
+      else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else if (c === '\r') { /* skip */ }
+      else cell += c;
+    }
+    if (cell.length || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) { return r.some(function (x) { return txt(x) !== ''; }); });
+  }
+
+  function toRecords(rows) {
+    if (!rows.length) return [];
+    var head = rows[0].map(function (h) { return txt(h).toLowerCase().replace(/\s+/g, '_'); });
+    var idx = {};
+    head.forEach(function (h, i) { idx[h] = i; });
+    var pick = function (r, names) {
+      for (var i = 0; i < names.length; i++) if (idx[names[i]] != null) return txt(r[idx[names[i]]]);
+      return '';
+    };
+    var out = [];
+    for (var i = 1; i < rows.length; i++) {
+      var r = rows[i];
+      var code = pick(r, ['item_code', 'code', 'كود', 'الكود', 'كود_الصنف']);
+      var name = pick(r, ['name_ar', 'name', 'الاسم', 'اسم_الصنف', 'الاسم_التجاري']);
+      if (!code && !name) continue;
+      out.push({
+        item_code: code || ('IMP-' + (1000 + i)),
+        barcode: pick(r, ['barcode', 'الباركود']),
+        name_ar: name || code,
+        name_en: pick(r, ['name_en', 'الاسم_الانجليزي']),
+        active_ing: pick(r, ['active_ing', 'المادة_الفعالة', 'active']),
+        form: pick(r, ['form', 'الشكل']),
+        strength: pick(r, ['strength', 'التركيز']),
+        pack_size: pick(r, ['pack_size', 'العبوة']),
+        cat: pick(r, ['cat', 'category', 'القسم']) || 'أدوية',
+        unit: pick(r, ['unit', 'الوحدة']) || 'علبة',
+        cost_price: num(pick(r, ['cost_price', 'سعر_الشراء', 'cost'])),
+        sell_price: num(pick(r, ['sell_price', 'سعر_البيع', 'price'])),
+        min_stock: num(pick(r, ['min_stock', 'حد_الطلب'])),
+        qty: num(pick(r, ['qty', 'quantity', 'الرصيد', 'stock'])),
+        batch_no: pick(r, ['batch_no', 'batch', 'التشغيلة']) || 'B1',
+        expiry_date: pick(r, ['expiry_date', 'expiry', 'الانتهاء', 'تاريخ_الانتهاء']),
+        requires_rx: pick(r, ['requires_rx']) || 'لا',
+        controlled: pick(r, ['controlled']) || 'لا'
+      });
+    }
+    return out;
+  }
+
+  function status(msg, kind) {
+    var s = $('posImportStatus'); if (!s) return;
+    s.textContent = msg;
+    s.style.color = kind === 'err' ? '#B42318' : (kind === 'ok' ? '#0B7A3B' : '#333');
+  }
+
+  function preview(records) {
+    var box = $('posImportPreview'); if (!box) return;
+    var withStock = records.filter(function (r) { return r.qty > 0; }).length;
+    box.innerHTML = '<div class="card" style="margin-top:8px;">' +
+      '<div class="card-title"><span>معاينة الاستيراد</span></div>' +
+      '<div class="perm-row"><span>أصناف في الملف</span><span class="pill st-5">' + records.length + '</span></div>' +
+      '<div class="perm-row"><span>أصناف برصيد افتتاحي</span><span class="pill st-5">' + withStock + '</span></div>' +
+      '<div class="perm-row"><span>أول صنف</span><span>' + records[0].item_code + ' — ' + records[0].name_ar + '</span></div>' +
+      '<div style="font-size:11px;font-weight:800;color:#B42318;margin:6px 0;">الاستيراد بيضيف أصناف جديدة ويحدّث اللي بنفس الكود — مابيمسحش أي صنف موجود.</div>' +
+      '</div>';
+    var ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'btn-main btn-green'; ok.style.cssText = 'margin:6px 0;width:100%;';
+    ok.textContent = 'تأكيد استيراد ' + records.length + ' صنف';
+    ok.addEventListener('click', function () { apply(records); });
+    var cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'btn-main btn-outline'; cancel.style.cssText = 'margin:6px 0;width:100%;';
+    cancel.textContent = 'إلغاء';
+    cancel.addEventListener('click', function () { box.innerHTML = ''; status('اتلغى الاستيراد — مفيش تغيير.', 'ok'); });
+    box.appendChild(ok); box.appendChild(cancel);
+    status('الملف اتقرأ. راجع الأرقام وبعدين أكّد.', 'ok');
+  }
+
+  function apply(records) {
+    try {
+      var db = window.Store.read();
+      var items = (db.items || []).slice();
+      var stock = (db.stock || []).slice();
+      var added = 0, updated = 0, stockAdded = 0;
+      records.forEach(function (r) {
+        var i = items.findIndex(function (x) { return String(x.item_code) === String(r.item_code); });
+        var doc = {
+          item_code: r.item_code, barcode: r.barcode || r.item_code, name_ar: r.name_ar,
+          name_en: r.name_en, active_ing: r.active_ing, form: r.form, strength: r.strength,
+          pack_size: r.pack_size, cat: r.cat, unit: r.unit, cost_price: r.cost_price,
+          sell_price: r.sell_price, min_stock: r.min_stock, requires_rx: r.requires_rx,
+          controlled: r.controlled, hidden: false
+        };
+        if (i >= 0) { items[i] = Object.assign({}, items[i], doc); updated++; }
+        else { items.push(doc); added++; }
+        if (r.qty > 0) {
+          var sid = r.item_code + '__1__' + r.batch_no;
+          var s = stock.findIndex(function (x) { return String(x.item_code) === String(r.item_code) && Number(x.branch_id) === 1 && String(x.batch_no) === String(r.batch_no); });
+          var sdoc = { item_code: r.item_code, branch_id: 1, batch_no: r.batch_no, qty: r.qty, reserved: 0, expiry_date: r.expiry_date || '' };
+          if (s >= 0) stock[s] = Object.assign({}, stock[s], sdoc);
+          else { stock.push(sdoc); stockAdded++; }
+        }
+      });
+      db.items = items; db.stock = stock;
+      window.Store.write(db);
+      $('posImportPreview').innerHTML = '';
+      status('تم الاستيراد: ' + added + ' جديد، ' + updated + ' محدّث، ' + stockAdded + ' رصيد افتتاحي. البيانات بتتزامن.', 'ok');
+      setTimeout(function () { try { location.reload(); } catch (e) {} }, 2500);
+    } catch (e) {
+      status('الاستيراد فشل: ' + (e && e.message ? e.message : e), 'err');
+    }
+  }
+
+  function handle(file) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      var rows = parseCSV(String(fr.result || ''));
+      var recs = toRecords(rows);
+      if (!recs.length) { status('الملف مفيهوش صفوف صالحة. لازم أول صف أسماء الأعمدة.', 'err'); return; }
+      preview(recs);
+    };
+    fr.onerror = function () { status('مش قادر أقرأ الملف.', 'err'); };
+    fr.readAsText(file);
+  }
+
+  function build() {
+    var host = document.getElementById('scr-inventory');
+    if (!host || document.getElementById(CARD)) return;
+    var card = document.createElement('div');
+    card.className = 'card'; card.id = CARD;
+    card.innerHTML = '<div class="card-title"><span>استيراد الأصناف من ملف</span></div>' +
+      '<div style="font-size:11px;font-weight:700;color:#555;margin-bottom:6px;">ملف CSV (أو Excel محفوظ كـ CSV). الأعمدة: كود، باركود، اسم، مادة فعالة، سعر بيع، سعر شراء، رصيد، تشغيلة، انتهاء — أي ترتيب، أول صف أسماء الأعمدة.</div>';
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn-main btn-navy'; b.style.cssText = 'width:100%;';
+    b.textContent = '⬆️ اختيار ملف الأصناف';
+    var f = document.createElement('input');
+    f.type = 'file'; f.accept = '.csv,.txt'; f.style.display = 'none'; f.id = 'posImportFile';
+    f.addEventListener('change', function () { if (f.files && f.files[0]) handle(f.files[0]); f.value = ''; });
+    b.addEventListener('click', function () { f.click(); });
+    var st = document.createElement('div');
+    st.id = 'posImportStatus';
+    st.style.cssText = 'font-size:11.5px;font-weight:800;margin-top:6px;min-height:14px;';
+    var pv = document.createElement('div'); pv.id = 'posImportPreview';
+    card.appendChild(b); card.appendChild(f); card.appendChild(st); card.appendChild(pv);
+    host.appendChild(card);
+  }
+
+  window.POSItemsImport = { build: build, parseCSV: parseCSV, toRecords: toRecords };
+  setInterval(build, 900);
+})();
+
+</script>
+<script>
+/* =====================================================================
    جسر الربط الموحّد — تطبيق المدير والمساعد
    كل القراءة/الكتابة بتمر من Store (localStorage دلوقتي، Supabase بعدين).
    مفيش أي تعديل على HTML/CSS التصميم — كل الإضافات عناصر بتتبني بنفس الكلاسات.
