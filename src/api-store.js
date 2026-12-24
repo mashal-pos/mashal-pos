@@ -139,7 +139,7 @@
     }
   };
 
-  window.Store = {
+  var StoreApi = {
     key: 'meshaal_api_v1',
     backend: 'api',
     read: function () { return assemble(); },
@@ -152,7 +152,7 @@
     exportBackup: function () { return DA.exportAll(); },
     reload: load,
     signIn: function (email, pass) {
-      var u = window.__API_USER__ || email || '';
+      var u = (window.__apiUserName && window.__apiUserName()) || window.__API_USER__ || email || '';
       return DA.login(u, pass);
     },
     signOut: function () { return DA.logout(); },
@@ -160,6 +160,9 @@
     db: dbShim,
     auth: { currentUser: function () { return DA.me(); } }
   };
+
+  window.__StoreApi = StoreApi;
+  window.Store = StoreApi;
 
   /* تسجيل دخول بالـAPI */
   window.Auth = window.Auth || {};
