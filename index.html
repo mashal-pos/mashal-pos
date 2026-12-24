@@ -779,8 +779,8 @@ window.__FIREBASE_CONFIG__ = {
     console.warn('[store] persistence:', err && err.code);
   });
 
-  var COLLS = CUST ? ['items', 'stock', 'orders'] : ['items', 'stock', 'orders', 'invoices', 'notifications', 'shifts'];
-  var cache = { items: {}, stock: {}, orders: {}, invoices: {}, notifications: {}, shifts: {}, meta: {} };
+  var COLLS = CUST ? ['items', 'stock', 'orders'] : ['items', 'stock', 'orders', 'invoices', 'notifications', 'shifts', 'staff'];
+  var cache = { items: {}, stock: {}, orders: {}, invoices: {}, notifications: {}, shifts: {}, staff: {}, meta: {} };
   var listeners = [];
   var loaded = { meta: false };
   COLLS.forEach(function (c) { loaded[c] = false; });
@@ -795,6 +795,7 @@ window.__FIREBASE_CONFIG__ = {
     if (coll === 'invoices') return String(o.invoice_no);
     if (coll === 'notifications') return String(o.id);
     if (coll === 'shifts') return String(o.shift_id);
+    if (coll === 'staff') return String(o.user_id);
     return null;
   }
 
@@ -810,7 +811,7 @@ window.__FIREBASE_CONFIG__ = {
       invoices: values(cache.invoices).sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); }),
       notifications: values(cache.notifications).sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); }),
       shifts: values(cache.shifts),
-      users: meta.users || [],
+      users: (Object.keys(cache.staff || {}).length ? values(cache.staff) : (meta.users || [])),
       locked: meta.locked || { 1: false, 2: false },
       next_inv_seq: Number(meta.next_inv_seq || 1001)
     };
@@ -848,9 +849,23 @@ window.__FIREBASE_CONFIG__ = {
     }, function (err) { console.warn('[store] snapshot meta', err && err.code); });
   }
 
+  var migrated = false;
+  function migrateUsers() {
+    if (migrated || CUST) return;
+    migrated = true;
+    var legacy = (cache.meta && cache.meta.users) || [];
+    if (!legacy.length || Object.keys(cache.staff || {}).length) return;
+    var batch = db.batch();
+    legacy.forEach(function (u) {
+      if (!u || !u.user_id) return;
+      batch.set(db.collection('staff').doc(String(u.user_id)), strip(u), { merge: true });
+    });
+    batch.commit().then(function () { console.log('[store] users → staff migrated'); })
+      .catch(function (e) { console.warn('[store] migrate users', e && e.code); });
+  }
   function maybeReady() {
     var ok = COLLS.every(function (c) { return loaded[c]; }) && loaded.meta;
-    if (ok) readyResolve(true);
+    if (ok) { readyResolve(true); migrateUsers(); }
   }
 
   /* ---------- العقد العام ---------- */
@@ -907,10 +922,25 @@ window.__FIREBASE_CONFIG__ = {
       prevCount += arr.length;
     });
 
+    var usersArr = Array.isArray(newDb.users) ? newDb.users : [];
+    if (usersArr.length) {
+      usersArr.forEach(function (u) {
+        var uid2 = String(u.user_id || '');
+        if (!uid2) return;
+        var prevU = cache.staff[uid2];
+        var dataU = strip(u);
+        if (!prevU || JSON.stringify(prevU) !== JSON.stringify(dataU)) {
+          ops.push(function (b) { b.set(db.collection('staff').doc(uid2), dataU, { merge: true }); });
+        }
+      });
+      var mapU = {};
+      usersArr.forEach(function (u) { if (u.user_id) mapU[String(u.user_id)] = strip(u); });
+      cache.staff = mapU;
+    }
+
     var meta = {
       locked: newDb.locked || { 1: false, 2: false },
-      next_inv_seq: Number(newDb.next_inv_seq || 1001),
-      users: Array.isArray(newDb.users) ? newDb.users : []
+      next_inv_seq: Number(newDb.next_inv_seq || 1001)
     };
     if (JSON.stringify(cache.meta || {}) !== JSON.stringify(meta)) {
       ops.push(function (b) { b.set(db.collection('meta').doc('app'), meta, { merge: true }); });
