@@ -46,13 +46,18 @@ PHARM_GUARD = ("if (window.__DATA_MODE__ === 'api' && (window.__StoreApi || wind
 DROP_SCRIPTS = ('src/creditpay.js', 'src/userpick.js', 'src/accounts.js')
 MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n'
-                 + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n')
+                 + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/password.js') + '\n</script>\n')
 
 
 def strip_scripts(html, dst_html):
     """يشيل سكربتات اتضافت في build.py ومش مطلوبة في وضع API."""
     removed = []
     for f in DROP_SCRIPTS:
+        path = os.path.join(ROOT, f)
+        if not os.path.exists(path):
+            removed.append(f + ' (مش موجود)')
+            continue
         block = '<script>\n' + rd(f) + '\n</script>\n'
         if block in html:
             html = html.replace(block, '')

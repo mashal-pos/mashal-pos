@@ -49,7 +49,7 @@
     if (!list.length) { status('مش لاقي حسابات الكاشير في البيانات.', 'err'); return; }
     var p1 = $('posCPNew') ? $('posCPNew').value : '';
     var p2 = $('posCPNew2') ? $('posCPNew2').value : '';
-    if (!p1 || p1.length < 6) { status('كلمة السر لازم ٦ حروف/أرقام على الأقل.', 'err'); return; }
+    if (!p1 || p1.length < 6) { status('كلمة السر الجديدة قصيرة — ٦ حروف أو أرقام على الأقل.', 'err'); return; }
     if (p1 !== p2) { status('كلمتين السر مش زي بعض.', 'err'); return; }
     var btn = $('posCPSave');
     if (btn) { btn.disabled = true; btn.textContent = 'بيتم الحفظ...'; }
@@ -76,7 +76,7 @@
       if (btn) { btn.disabled = false; btn.textContent = 'حفظ كلمة السر'; }
       if ($('posCPNew')) $('posCPNew').value = '';
       if ($('posCPNew2')) $('posCPNew2').value = '';
-      status('اتحفظت للفرعين: ' + done.join('، ') + '. الكاشير بيدخل بنفس كلمة السر ويختار فرعه من شاشة الدخول.', 'ok');
+      status('اتحفظت للفرعين: ' + done.join('، ') + ' ✓ — كل أجهزة الكاشير اللي داخلة هتخرج، ويدخلوا بالكلمة الجديدة ويختاروا فرعهم.', 'ok');
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = 'حفظ كلمة السر'; }
       status('الحفظ فشل: ' + (e && e.message ? e.message : e), 'err');
@@ -85,8 +85,20 @@
 
   function label(t) {
     if (!t) return 'مش موجود';
-    if (!t.row) return t.username + ' — مش موجود في البيانات';
+    if (!t.row) return t.username + ' — لسه بتتحمّل';
     return t.username + ' — ' + (t.row.name || '');
+  }
+
+  /* البيانات بتوصل من المزامنة بعد الرسم — نحدّث الأسماء لما توصل */
+  function refreshLabels() {
+    var card = $(CARD);
+    if (!card) return;
+    var list = targets();
+    var a = $('posCPName1'), b = $('posCPName2');
+    if (a) a.textContent = label(list[0]);
+    if (b) b.textContent = label(list[1]);
+    var btn = $('posCPSave');
+    if (btn) btn.disabled = !(list[0] && list[0].row) && !(list[1] && list[1].row);
   }
 
   function mount() {
@@ -98,10 +110,10 @@
     card.id = CARD;
     card.innerHTML =
       '<div class="card-title"><span>كلمة سر الكاشير</span></div>' +
-      '<div class="row-meta" style="margin-bottom:6px;">الكاشير بيدخل بكلمة سر واحدة ويختار فرعه من شاشة الدخول. من هنا تحدد كلمة السر المشتركة للفرعين أو تغيّرها.</div>' +
-      '<div class="perm-row" style="margin-bottom:4px;"><span>حساب الفرع الأول</span><span class="pill st-4">' +
+      '<div class="row-meta" style="margin-bottom:6px;">الكاشير بيدخل بكلمة سر واحدة ويختار فرعه من شاشة الدخول. من هنا تحدد كلمة السر المشتركة للفرعين أو تغيّرها — من غير ما حد يشوفها.</div>' +
+      '<div class="perm-row" style="margin-bottom:4px;"><span>حساب الفرع الأول</span><span class="pill st-4" id="posCPName1">' +
       esc(label(list[0])) + '</span></div>' +
-      '<div class="perm-row" style="margin-bottom:6px;"><span>حساب الفرع الثاني</span><span class="pill st-4">' +
+      '<div class="perm-row" style="margin-bottom:6px;"><span>حساب الفرع الثاني</span><span class="pill st-4" id="posCPName2">' +
       esc(label(list[1])) + '</span></div>' +
       '<label class="fld-label">كلمة السر الجديدة</label>' +
       '<input class="fld-input" id="posCPNew" type="password" autocomplete="new-password" placeholder="٦ حروف على الأقل" />' +
@@ -111,6 +123,10 @@
       '<div id="posCPStatus" class="row-meta" style="margin-top:6px;min-height:16px;"></div>';
     scr.appendChild(card);
     $('posCPSave').addEventListener('click', save);
+    refreshLabels();
+    try { if (window.Store && Store.subscribe) Store.subscribe(refreshLabels); } catch (e) {}
+    setTimeout(refreshLabels, 1500);
+    setTimeout(refreshLabels, 4000);
   }
 
   function boot() {

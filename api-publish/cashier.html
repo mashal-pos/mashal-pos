@@ -3748,7 +3748,55 @@ window.__FIREBASE_CONFIG__ = {
     if (d && Array.isArray(d.invoices)) return d;
     return _hisReadDB();
   };
-  saveDB = function (db) { Store.write(db); };
+
+  /* ---------- وضع API: ممنوع نبعث لقطة محلية للسيرفر ----------
+     بناخد صورة (ids) قبل أي تعديل، وبعد الحفظ بنبعت السجلات الجديدة بس
+     عن طريق op، وبعدها reload من السيرفر. ده بيمنع إن فاتورة قديمة
+     من الملف المحلي ترجع تكتب فوق شغل حقيقي على السيرفر. */
+  var __snap = null;
+  function snapOf(d) {
+    var s = { invoices: {}, orders: {}, notifications: {}, shifts: {}, returns: {} };
+    ['invoices', 'orders', 'notifications', 'shifts', 'returns'].forEach(function (c) {
+      (d[c] || []).forEach(function (o) {
+        if (!o) return;
+        var id = (c === 'invoices') ? o.invoice_no : (c === 'orders' ? o.order_no : (c === 'shifts' ? o.shift_id : o.id));
+        if (id == null) return;
+        s[c][String(id)] = JSON.parse(JSON.stringify(o));
+      });
+    });
+    return s;
+  }
+  function isApi() { return window.__DATA_MODE__ === 'api' && typeof Store.op === 'function'; }
+
+  saveDB = function (db) {
+    if (!isApi()) { Store.write(db); return; }
+    var snap = __snap || { invoices: {}, orders: {}, notifications: {}, shifts: {}, returns: {} };
+    var jobs = [];
+    (db.invoices || []).forEach(function (inv) {
+      if (!inv || inv.invoice_no == null) return;
+      if (!snap.invoices[String(inv.invoice_no)]) jobs.push(['invoices.write', { invoice: inv }]);
+    });
+    (db.orders || []).forEach(function (o) {
+      if (!o || o.order_no == null) return;
+      if (!snap.orders[String(o.order_no)]) jobs.push(['orders.write', { order: o }]);
+    });
+    (db.notifications || []).forEach(function (n) {
+      if (!n || n.id == null) return;
+      if (!snap.notifications[String(n.id)]) jobs.push(['notifications.write', { notification: n }]);
+    });
+    (db.shifts || []).forEach(function (sh) {
+      if (!sh || sh.shift_id == null) return;
+      var before = snap.shifts[String(sh.shift_id)];
+      if (!before || JSON.stringify(before) !== JSON.stringify(sh)) jobs.push(['shifts.write', { shift: sh }]);
+    });
+    /* المخزون مش بنبعته من الكاشير: السيرفر بيخصمه مع الفاتورة نفسها */
+    if (!jobs.length) return Promise.resolve({ ok: true, ops: 0 });
+    return Promise.all(jobs.map(function (j) {
+      return Promise.resolve(Store.op(j[0], j[1])).catch(function (e) { notify('تعذر حفظ ' + j[0] + ': ' + (e && e.message ? e.message : e)); });
+    })).then(function () {
+      return (Store.reload ? Promise.resolve(Store.reload()) : Promise.resolve()).then(function () { __snap = null; });
+    });
+  };
 
   /* ---------- أدوات العقد ---------- */
   function blankDB() {
@@ -3762,7 +3810,11 @@ window.__FIREBASE_CONFIG__ = {
     if (!d.next_inv_seq) d.next_inv_seq = 1001;
     return d;
   }
-  function getDB() { return Store.read() || blankDB(); }
+  function getDB() {
+    var d = Store.read() || blankDB();
+    __snap = snapOf(d);
+    return d;
+  }
   function freeQty(db, code, branch) {
     var rows = (db.stock || []).filter(function (s) { return s.item_code === code && Number(s.branch_id) === Number(branch); });
     var t = 0;
