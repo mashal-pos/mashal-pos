@@ -3465,6 +3465,290 @@ window.__FIREBASE_CONFIG__ = {
 </script>
 <script>
 /* =====================================================================
+   التقارير الكاملة — فترة/فرع/نوع + طباعة A4
+   ===================================================================== */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }; }); }
+  function money(n) { return (Number(n) || 0).toFixed(2); }
+  function num(n) { return Number(n) || 0; }
+  function db() { try { return Store.read() || {}; } catch (e) { return {}; } }
+  function today() { return new Date().toISOString().slice(0, 10); }
+  function itemName(code) {
+    var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+    return it ? it.name_ar : code;
+  }
+  function itemCost(code) {
+    var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+    return it ? num(it.cost_price) : 0;
+  }
+  function inRange(row) {
+    var from = ($('posRepFrom') || {}).value || '', to = ($('posRepTo') || {}).value || '';
+    var at = String(row.created_at || '').slice(0, 10);
+    if (from && at < from) return false;
+    if (to && at > to) return false;
+    var br = ($('posRepBranch') || {}).value || '';
+    if (br && String(row.branch_id) !== String(br)) return false;
+    return true;
+  }
+  function type() {
+    var a = document.querySelector('#posRepTabs .chip.active');
+    return a ? a.getAttribute('data-rep') : 'sales';
+  }
+
+  function build() {
+    var t = type(), d = db(), head = [], rows = [], totals = null;
+    if (t === 'sales') {
+      var inv = (d.invoices || []).filter(inRange);
+      head = ['التاريخ', 'الفاتورة', 'الفرع', 'الكاشير', 'الصافي', 'الخصم', 'الإجمالي', 'الدفع'];
+      inv.forEach(function (i) {
+        rows.push([String(i.created_at || ''), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي']);
+      });
+      var net = inv.reduce(function (a, i) { return a + num(i.total); }, 0);
+      var disc = inv.reduce(function (a, i) { return a + num(i.discount); }, 0);
+      var ret = (d.returns || []).filter(inRange).reduce(function (a, r) { return a + num(r.total); }, 0);
+      totals = [['عدد الفواتير', inv.length], ['إجمالي المبيعات', money(net)], ['إجمالي الخصم', money(disc)], ['المرتجعات', money(ret)], ['الصافي بعد المرتجع', money(net - ret)]];
+    } else if (t === 'items' || t === 'profit') {
+      var map = {};
+      (d.invoices || []).filter(inRange).forEach(function (i) {
+        (i.lines || []).forEach(function (l) {
+          var k = String(l.item_code);
+          map[k] = map[k] || { code: k, qty: 0, val: 0, cost: 0 };
+          map[k].qty += num(l.qty);
+          map[k].val += num(l.line_total != null ? l.line_total : num(l.qty) * num(l.unit_price));
+          map[k].cost += num(l.qty) * itemCost(k);
+        });
+      });
+      var arr = Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b.val - a.val; });
+      if (t === 'items') {
+        head = ['الصنف', 'الكود', 'الكمية', 'القيمة'];
+        arr.forEach(function (r) { rows.push([itemName(r.code), r.code, money(r.qty), money(r.val)]); });
+        totals = [['عدد الأصناف المبيعة', arr.length], ['إجمالي القيمة', money(arr.reduce(function (a, r) { return a + r.val; }, 0))]];
+      } else {
+        head = ['الصنف', 'الكود', 'الكمية', 'المبيعات', 'التكلفة', 'الربح', 'هامش %'];
+        arr.forEach(function (r) {
+          var p = r.val - r.cost;
+          rows.push([itemName(r.code), r.code, money(r.qty), money(r.val), money(r.cost), money(p), r.val ? ((p / r.val) * 100).toFixed(1) : '0']);
+        });
+        var pv = arr.reduce(function (a, r) { return a + (r.val - r.cost); }, 0);
+        totals = [['إجمالي الربح', money(pv)], ['إجمالي المبيعات', money(arr.reduce(function (a, r) { return a + r.val; }, 0))]];
+      }
+    } else if (t === 'returns') {
+      var rl = (d.returns || []).filter(inRange);
+      head = ['التاريخ', 'المرتجع', 'الفاتورة', 'الفرع', 'القيمة', 'السبب'];
+      rl.forEach(function (r) { rows.push([String(r.created_at || ''), r.return_no, r.invoice_no, r.branch_id, money(r.total), r.reason || '']); });
+      totals = [['عدد المرتجعات', rl.length], ['إجمالي القيمة', money(rl.reduce(function (a, r) { return a + num(r.total); }, 0))]];
+    } else if (t === 'stock') {
+      head = ['الصنف', 'الكود', 'الفرع', 'التشغيلة', 'الصلاحية', 'الرصيد', 'التكلفة', 'قيمة الرصيد'];
+      var st = (d.stock || []).filter(function (s) {
+        var br = ($('posRepBranch') || {}).value || '';
+        return !br || String(s.branch_id) === String(br);
+      });
+      var val = 0;
+      st.sort(function (a, b) { return String(a.item_code).localeCompare(String(b.item_code)); }).forEach(function (s) {
+        var v = num(s.qty) * itemCost(s.item_code); val += v;
+        rows.push([itemName(s.item_code), s.item_code, s.branch_id, s.batch_no || '', s.expiry_date || '', money(s.qty), money(itemCost(s.item_code)), money(v)]);
+      });
+      totals = [['عدد التشغيلات', st.length], ['قيمة المخزون بالتكلفة', money(val)]];
+    }
+    var html = '<div class="perm-row" style="font-weight:900;margin-bottom:6px;">' +
+      totals.map(function (p) { return '<span>' + esc(p[0]) + ': ' + esc(p[1]) + '</span>'; }).join(' ') + '</div>';
+    if (!rows.length) html += '<div class="row-meta">مفيش بيانات في الفترة دي.</div>';
+    else html += '<div style="overflow-x:auto;"><table style="width:100%;font-size:11.5px;"><thead><tr>' +
+      head.map(function (h) { return '<th align="right">' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td style="white-space:nowrap;">' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '</tbody></table></div>';
+    html += '<button type="button" class="btn-main btn-green" id="posRepPrint" style="margin-top:8px;">طباعة التقرير A4</button>';
+    $('posRepBody').innerHTML = html;
+    $('posRepPrint').addEventListener('click', function () { printReport(head, rows, totals); });
+  }
+
+  function printReport(head, rows, totals) {
+    var w = window.open('', '_blank');
+    if (!w) return alert('المتصفح منع نافذة الطباعة');
+    var from = ($('posRepFrom') || {}).value || '', to = ($('posRepTo') || {}).value || '';
+    var br = ($('posRepBranch') || {}).value || '';
+    var title = { sales: 'تقرير المبيعات', items: 'تقرير الأصناف', profit: 'تقرير الأرباح', returns: 'تقرير المرتجعات', stock: 'تقرير المخزون' }[type()] || 'تقرير';
+    w.document.write('<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' +
+      '@page{size:A4;margin:12mm;}body{font-family:Tahoma,Arial,sans-serif;color:#091326;padding:6px;}' +
+      'h1{font-size:17px;margin:0 0 2px;}h2{font-size:12px;margin:0 0 10px;color:#555;font-weight:700;}' +
+      'table{width:100%;border-collapse:collapse;font-size:11px;}th,td{border:1px solid #bbb;padding:4px;text-align:right;}th{background:#F3F4F6;}' +
+      '.tot{margin:10px 0;font-size:12px;font-weight:800;}.tot span{margin-inline-end:14px;}@media print{button{display:none;}}</style></head><body>' +
+      '<h1>صيدليات د. هاني مشعل — ' + esc(title) + '</h1>' +
+      '<h2>الفترة: ' + esc(from || 'من البداية') + ' → ' + esc(to || today()) + ' • الفرع: ' + esc(br || 'كل الفروع') + ' • طُبع: ' + new Date().toLocaleString('ar-EG') + '</h2>' +
+      '<div class="tot">' + totals.map(function (p) { return '<span>' + esc(p[0]) + ': ' + esc(p[1]) + '</span>'; }).join('') + '</div>' +
+      '<table><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '</tbody></table><button onclick="window.print()">طباعة</button></body></html>');
+    w.document.close();
+  }
+
+  function mount() {
+    var scr = $('scr-reports'); if (!scr || $('posRepCard')) return;
+    var card = document.createElement('div');
+    card.className = 'card'; card.id = 'posRepCard';
+    card.innerHTML = '<div class="card-title">التقارير الكاملة</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
+      '<div><div class="fld-label">من تاريخ</div><input class="fld-input" id="posRepFrom" type="date" value="' + today() + '" /></div>' +
+      '<div><div class="fld-label">إلى تاريخ</div><input class="fld-input" id="posRepTo" type="date" value="' + today() + '" /></div></div>' +
+      '<div class="fld-label">الفرع</div><select class="fld-input" id="posRepBranch"><option value="">كل الفروع</option><option value="1">المخزن الرئيسي</option><option value="2">فرع ٢</option></select>' +
+      '<div class="chip-row" id="posRepTabs" style="margin-top:8px;">' +
+      '<button type="button" class="chip active" data-rep="sales">المبيعات</button>' +
+      '<button type="button" class="chip" data-rep="items">الأصناف</button>' +
+      '<button type="button" class="chip" data-rep="profit">الأرباح</button>' +
+      '<button type="button" class="chip" data-rep="returns">المرتجعات</button>' +
+      '<button type="button" class="chip" data-rep="stock">المخزون</button></div>' +
+      '<div id="posRepBody" style="margin-top:8px;"></div>';
+    scr.appendChild(card);
+    [].slice.call(card.querySelectorAll('#posRepTabs .chip')).forEach(function (c) {
+      c.addEventListener('click', function () {
+        [].slice.call(card.querySelectorAll('#posRepTabs .chip')).forEach(function (x) { x.classList.remove('active'); });
+        c.classList.add('active');
+        build();
+      });
+    });
+    ['posRepFrom', 'posRepTo', 'posRepBranch'].forEach(function (id) { $(id).addEventListener('change', build); });
+    build();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  setTimeout(mount, 800); setTimeout(mount, 2500);
+  window.POSReports = { mount: mount, build: build };
+})();
+
+</script>
+<script>
+/* =====================================================================
+   ملصقات الباركود — EAN-13 مرسوم SVG وطباعة شبكة ملصقات
+   ===================================================================== */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) { return (Number(n) || 0).toFixed(2); }
+  function num(n) { return Number(n) || 0; }
+  function db() { try { return Store.read() || {}; } catch (e) { return {}; } }
+  function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[\u064B-\u0652]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه'); }
+
+  /* EAN-13: L/G/R patterns */
+  var L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+  var G = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
+  var R = ['1110010', '1100110', '1101100', '1000010', '1011100', '1001110', '1010000', '1000100', '1001000', '1110100'];
+  var PARITY = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+
+  function digits(code) {
+    var d = String(code || '').replace(/\D/g, '');
+    if (d.length === 12) {
+      var s = 0;
+      for (var i = 0; i < 12; i++) s += Number(d[i]) * (i % 2 === 0 ? 1 : 3);
+      d = d + String((10 - (s % 10)) % 10);
+    }
+    return d.length === 13 ? d : null;
+  }
+
+  function ean13SVG(code, opts) {
+    var d = digits(code); if (!d) return '';
+    var o = opts || {}, h = o.height || 42, mw = o.module || 1.6, quiet = 8;
+    var bits = '101';
+    var par = PARITY[Number(d[0])];
+    for (var i = 1; i <= 6; i++) bits += (par[i - 1] === 'L' ? L : G)[Number(d[i])];
+    bits += '01010';
+    for (var j = 7; j <= 12; j++) bits += R[Number(d[j])];
+    bits += '101';
+    var w = bits.length * mw + quiet * 2;
+    var bars = '';
+    for (var k = 0; k < bits.length; k++) {
+      if (bits[k] === '1') bars += '<rect x="' + (quiet + k * mw).toFixed(2) + '" y="0" width="' + mw + '" height="' + h + '" fill="#000"/>';
+    }
+    return '<svg width="' + w + '" height="' + (h + 12) + '" viewBox="0 0 ' + w + ' ' + (h + 12) + '" xmlns="http://www.w3.org/2000/svg">' + bars +
+      '<text x="' + (w / 2) + '" y="' + (h + 10) + '" text-anchor="middle" font-family="monospace" font-size="9">' + d + '</text></svg>';
+  }
+
+  function findItems(q) {
+    var nq = norm(q).trim(); if (!nq) return [];
+    return (db().items || []).filter(function (it) {
+      return norm(it.item_code) === nq || String(it.barcode || '') === nq || norm(it.name_ar).indexOf(nq) >= 0;
+    }).slice(0, 10);
+  }
+
+  function renderPick() {
+    var box = $('posLblList'); if (!box) return;
+    var q = ($('posLblSearch') || {}).value || '';
+    var hits = findItems(q);
+    if (!q.trim()) { box.innerHTML = ''; return; }
+    if (!hits.length) { box.innerHTML = '<div class="row-meta">مفيش نتائج.</div>'; return; }
+    box.innerHTML = '<div class="chip-row">' + hits.map(function (it) {
+      return '<button type="button" class="chip" data-lbl="' + esc(it.item_code) + '">' + esc(it.name_ar) + ' — ' + esc(it.barcode || it.item_code) + '</button>';
+    }).join('') + '</div>';
+    [].slice.call(box.querySelectorAll('[data-lbl]')).forEach(function (b) {
+      b.addEventListener('click', function () {
+        $('posLblCode').value = b.getAttribute('data-lbl');
+        preview();
+      });
+    });
+  }
+
+  function preview() {
+    var box = $('posLblPreview'); if (!box) return;
+    var code = ($('posLblCode') || {}).value || '';
+    var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+    if (!it) { box.innerHTML = '<div class="row-meta">اختار صنف الأول.</div>'; return; }
+    var bc = it.barcode || it.item_code;
+    box.innerHTML = '<div class="row-meta" style="margin-bottom:4px;">معاينة الملصق: ' + esc(it.name_ar) + '</div>' +
+      '<div style="display:inline-block;border:1px dashed #ccc;padding:6px;border-radius:6px;background:#fff;">' +
+      '<div style="font-size:11px;font-weight:800;">' + esc(it.name_ar) + '</div>' + ean13SVG(bc, { height: 36, module: 1.4 }) +
+      '<div style="font-size:11px;font-weight:900;">' + money(it.sell_price) + ' ج.م</div></div>';
+  }
+
+  function print() {
+    var code = ($('posLblCode') || {}).value || '';
+    var it = (db().items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+    if (!it) return alert('اختار صنف');
+    var count = Math.max(1, Math.min(200, num(($('posLblCount') || {}).value) || 1));
+    var withPrice = ($('posLblPrice') || {}).checked;
+    var bc = it.barcode || it.item_code;
+    var one = '<div class="lbl"><div class="nm">' + esc(it.name_ar) + '</div>' + ean13SVG(bc, { height: 34, module: 1.25 }) + (withPrice ? '<div class="pr">' + money(it.sell_price) + ' ج.م</div>' : '') + '</div>';
+    var cells = '';
+    for (var i = 0; i < count; i++) cells += one;
+    var w = window.open('', '_blank');
+    if (!w) return alert('المتصفح منع نافذة الطباعة');
+    w.document.write('<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>ملصقات ' + esc(it.name_ar) + '</title><style>' +
+      '@page{size:A4;margin:8mm;}body{font-family:Tahoma,Arial,sans-serif;margin:0;}' +
+      '.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm;}' +
+      '.lbl{border:1px dashed #bbb;padding:2mm;text-align:center;break-inside:avoid;}' +
+      '.nm{font-size:9pt;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.pr{font-size:11pt;font-weight:900;}' +
+      'svg{max-width:100%;height:auto;}@media print{.lbl{border:none;}}</style></head><body><div class="grid">' + cells + '</div>' +
+      '<script>setTimeout(function(){window.print();},400);<\/script></body></html>');
+    w.document.close();
+  }
+
+  function mount() {
+    var scr = $('scr-inventory'); if (!scr || $('posLblCard')) return;
+    var card = document.createElement('div');
+    card.className = 'card'; card.id = 'posLblCard';
+    card.innerHTML = '<div class="card-title">ملصقات الباركود</div>' +
+      '<div class="row-meta" style="margin-bottom:6px;">اختار الصنف وعدد الملصقات واطبعها على شبكة A4 (٣ أعمدة). الباركود EAN-13 بيتولد من باركود الصنف.</div>' +
+      '<input class="fld-input" id="posLblSearch" placeholder="ابحث بالكود أو الاسم..." />' +
+      '<div id="posLblList" style="margin-top:6px;"></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">' +
+      '<input class="fld-input" id="posLblCode" placeholder="كود الصنف" />' +
+      '<input class="fld-input" id="posLblCount" type="number" min="1" max="200" value="12" placeholder="عدد الملصقات" /></div>' +
+      '<label class="row-meta" style="display:block;margin-top:6px;"><input type="checkbox" id="posLblPrice" checked /> طباعة السعر على الملصق</label>' +
+      '<button type="button" class="btn-main btn-green" id="posLblGo" style="margin-top:8px;">طباعة الملصقات</button>' +
+      '<div id="posLblPreview" style="margin-top:8px;"></div>';
+    scr.appendChild(card);
+    $('posLblSearch').addEventListener('input', renderPick);
+    $('posLblCode').addEventListener('change', preview);
+    $('posLblGo').addEventListener('click', print);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  setTimeout(mount, 800); setTimeout(mount, 2500);
+  window.POSLabels = { mount: mount, svg: ean13SVG, print: print };
+})();
+
+</script>
+<script>
+/* =====================================================================
    جسر الربط الموحّد — تطبيق المدير والمساعد
    كل القراءة/الكتابة بتمر من Store (localStorage دلوقتي، Supabase بعدين).
    مفيش أي تعديل على HTML/CSS التصميم — كل الإضافات عناصر بتتبني بنفس الكلاسات.
