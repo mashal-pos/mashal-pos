@@ -2533,7 +2533,7 @@ window.__FIREBASE_CONFIG__ = {
   function syncCatalog() {
     var db = Store.read();
     if (!db || !Array.isArray(db.items) || !db.items.length) return false;
-    var mapped = db.items.map(function (it) {
+    var mapped = db.items.filter(function (it) { return it.hidden !== true; }).map(function (it) {
       var code = String(it.item_code);
       return {
         id: MGR_PREFIX + code,

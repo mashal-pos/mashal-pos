@@ -580,7 +580,7 @@ window.__FIREBASE_CONFIG__ = {
   }
   function syncCatalog() {
     var d = db();
-    CATALOG = (d.items || []).map(function (it) {
+    CATALOG = (d.items || []).filter(function (it) { return it.hidden !== true; }).map(function (it) {
       var code = String(it.item_code);
       return {
         id: 'm:' + code, code: code, ar: it.name_ar || code, en: it.name_en || '',

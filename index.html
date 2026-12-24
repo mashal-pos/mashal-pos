@@ -1319,7 +1319,8 @@ window.__FIREBASE_CONFIG__ = {
     var input;
     if (opts.options) {
       input = '<select class="fld-input" id="' + id + '">' + opts.options.map(function (o) {
-        return '<option value="' + o.v + '">' + o.t + '</option>';
+        var sel = (opts.value != null && String(o.v) === String(opts.value)) ? ' selected' : '';
+        return '<option value="' + o.v + '"' + sel + '>' + o.t + '</option>';
       }).join('') + '</select>';
     } else {
       input = '<input class="fld-input" id="' + id + '" type="' + (opts.type || 'text') + '" value="' + (opts.value != null ? opts.value : '') + '" placeholder="' + (opts.ph || '') + '" ' + (opts.step ? 'step="' + opts.step + '"' : '') + ' />';
@@ -1483,6 +1484,145 @@ window.__FIREBASE_CONFIG__ = {
     });
   }
 
+
+  /* ---------- تعديل صنف / إخفاء / تفاصيل ---------- */
+  function findItem(code) {
+    return (db.items || []).filter(function (x) { return String(x.item_code) === String(code); })[0];
+  }
+  function kvLine(k, v) {
+    return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">' +
+      '<span style="font-size:12px;color:var(--muted);">' + k + '</span>' +
+      '<b style="font-size:12.5px;">' + v + '</b></div>';
+  }
+  function money2(n) { return (Number(n) || 0).toFixed(2) + ' ج.م'; }
+
+  function openItemDetails(code) {
+    var it = findItem(code);
+    if (!it) return;
+    var rows = (db.stock || []).filter(function (s) { return String(s.item_code) === String(code); });
+    var free = rows.reduce(function (t, s) { return t + Math.max(0, Number(s.qty || 0) - Number(s.reserved || 0)); }, 0);
+    var exp = rows.filter(function (s) { return Number(s.qty || 0) > 0 && s.expiry_date; })
+      .map(function (s) { return s.expiry_date; }).sort()[0] || '—';
+    var body =
+      kvLine('الاسم التجاري', it.name_ar || '—') +
+      kvLine('الاسم الإنجليزي', it.name_en || '—') +
+      kvLine('كود الصنف', it.item_code) +
+      kvLine('الباركود', it.barcode || '—') +
+      kvLine('القسم', it.cat || 'أدوية') +
+      kvLine('وحدة البيع', it.unit || 'علبة') +
+      kvLine('سعر الشراء', money2(it.cost_price)) +
+      kvLine('سعر البيع', money2(it.sell_price)) +
+      kvLine('الرصيد المتاح', String(free)) +
+      kvLine('أقرب صلاحية', exp) +
+      kvLine('الحالة', it.hidden === true ? 'مخفي من البيع' : 'ظاهر للبيع');
+    openForm('تفاصيل الصنف — ' + (it.name_ar || code), body, closeForm);
+    var sv = document.getElementById('fmSave'); if (sv) sv.textContent = 'تمام';
+    var cv = document.getElementById('fmCancel'); if (cv) cv.textContent = 'رجوع';
+  }
+
+  function openEditItem(code) {
+    var it = findItem(code);
+    if (!it) return;
+    var body =
+      field('كود الصنف (item_code)', 'ei_code', { value: it.item_code }) +
+      field('الباركود (barcode)', 'ei_barcode', { value: it.barcode || '' }) +
+      field('الاسم التجاري (name_ar)', 'ei_ar', { value: it.name_ar || '' }) +
+      field('الاسم الإنجليزي (name_en)', 'ei_en', { value: it.name_en || '' }) +
+      field('المادة الفعالة (active_ing)', 'ei_active', { value: it.active_ing || '' }) +
+      field('الشكل (form)', 'ei_form', { value: it.form || '' }) +
+      field('التركيز (strength)', 'ei_strength', { value: it.strength || '' }) +
+      field('العبوة (pack_size)', 'ei_pack', { value: it.pack_size || '' }) +
+      field('القسم (cat)', 'ei_cat', { options: [{ v: 'أدوية', t: 'أدوية' }, { v: 'فيتامينات ومكملات', t: 'فيتامينات ومكملات' }, { v: 'عناية شخصية', t: 'عناية شخصية' }, { v: 'مستحضرات تجميل', t: 'مستحضرات تجميل' }, { v: 'أدوية أطفال', t: 'أدوية أطفال' }, { v: 'أدوات ومستلزمات', t: 'أدوات ومستلزمات' }], value: it.cat || 'أدوية' }) +
+      field('وحدة البيع (unit)', 'ei_unit', { value: it.unit || 'علبة' }) +
+      field('سعر الشراء (cost_price)', 'ei_cost', { type: 'number', step: '0.01', value: it.cost_price || 0 }) +
+      field('سعر البيع (sell_price)', 'ei_sell', { type: 'number', step: '0.01', value: it.sell_price || 0 }) +
+      field('حد الطلب (min_stock)', 'ei_min', { type: 'number', value: it.min_stock || 0 }) +
+      field('يحتاج وصفة (requires_rx)', 'ei_rx', { options: [{ v: 'لا', t: 'لا' }, { v: 'نعم', t: 'نعم' }], value: it.requires_rx || 'لا' }) +
+      field('دواء جدول (controlled)', 'ei_ctrl', { options: [{ v: 'لا', t: 'لا' }, { v: 'نعم', t: 'نعم' }], value: it.controlled || 'لا' });
+    openForm('تعديل صنف — ' + (it.name_ar || code), body, function () {
+      var ar = val('ei_ar');
+      if (!ar) { toast('الاسم التجاري مطلوب'); return; }
+      closeForm();
+      askReason('سبب تعديل الصنف «' + ar + '»', function (reason) {
+        var t = findItem(code);
+        if (!t) return;
+        var before = t.name_ar + ' • ' + money2(t.sell_price) + ' • ' + (t.cat || 'أدوية');
+        t.barcode = val('ei_barcode'); t.name_ar = ar; t.name_en = val('ei_en');
+        t.active_ing = val('ei_active'); t.form = val('ei_form'); t.strength = val('ei_strength');
+        t.pack_size = val('ei_pack'); t.cat = val('ei_cat') || t.cat || 'أدوية';
+        t.unit = val('ei_unit') || 'علبة';
+        t.cost_price = Number(val('ei_cost')) || 0; t.sell_price = Number(val('ei_sell')) || 0;
+        t.min_stock = Number(val('ei_min')) || 0;
+        t.requires_rx = val('ei_rx') || 'لا'; t.controlled = val('ei_ctrl') || 'لا';
+        pushNotif('تعديل صنف: ' + ar + ' (#' + code + ')', reason + ' • قبل: ' + before + ' • بعد: ' + ar + ' • ' + money2(t.sell_price) + ' • ' + t.cat, 1, 'item');
+        saveDB(db);
+        toast('تم تعديل الصنف ' + ar);
+        renderAll();
+      });
+    });
+  }
+
+  function toggleHide(code) {
+    var it = findItem(code);
+    if (!it) return;
+    var hide = it.hidden !== true;
+    var name = it.name_ar || code;
+    askReason((hide ? 'سبب إخفاء' : 'سبب إظهار') + ' الصنف «' + name + '»', function (reason) {
+      var t = findItem(code);
+      if (!t) return;
+      if (hide) t.hidden = true; else delete t.hidden;
+      pushNotif((hide ? 'إخفاء صنف من البيع: ' : 'إظهار صنف للبيع: ') + name + ' (#' + code + ')', reason, 1, 'item');
+      saveDB(db);
+      toast(hide ? 'تم إخفاء الصنف من البيع والتطبيق' : 'الصنف ظاهر للبيع تاني');
+      renderAll();
+    });
+  }
+
+  var catFilter = 'الكل';
+  function ensureCatChips() {
+    if (document.getElementById('invCats')) return;
+    var anchor = document.getElementById('invActions') || document.getElementById('invFilterBar');
+    if (!anchor) return;
+    var row = document.createElement('div');
+    row.className = 'chip-row';
+    row.id = 'invCats';
+    row.style.cssText = 'margin-top:6px;flex-wrap:wrap;gap:6px;';
+    var cats = ['الكل', 'أدوية', 'فيتامينات ومكملات', 'عناية شخصية', 'مستحضرات تجميل', 'أدوية أطفال', 'أدوات ومستلزمات'];
+    row.innerHTML = cats.map(function (c) {
+      return '<button type="button" class="chip' + (c === catFilter ? ' active' : '') + '" data-cat="' + c + '">' + c + '</button>';
+    }).join('');
+    anchor.parentNode.insertBefore(row, anchor.nextSibling);
+    row.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cat]');
+      if (!b) return;
+      catFilter = b.dataset.cat;
+      row.querySelectorAll('[data-cat]').forEach(function (x) { x.classList.toggle('active', x.dataset.cat === catFilter); });
+      renderAll();
+    });
+  }
+  function applyCatFilter() {
+    document.querySelectorAll('#invList .row-card').forEach(function (card) {
+      var codeEl = card.querySelector('.row-title span');
+      if (!codeEl) return;
+      var code = (codeEl.textContent || '').replace('#', '').trim();
+      var it = findItem(code);
+      if (!it) return;
+      var show = (catFilter === 'الكل') || ((it.cat || 'أدوية') === catFilter);
+      card.style.display = show ? '' : 'none';
+      var rb = document.getElementById('invrow-' + code);
+      if (rb) rb.style.display = show ? '' : 'none';
+      if (it.hidden === true && !card.querySelector('[data-hidden-badge]')) {
+        var b = document.createElement('span');
+        b.dataset.hiddenBadge = '1';
+        b.className = 'pill';
+        b.style.cssText = 'background:#B42318;color:#fff;font-size:10px;padding:2px 8px;border-radius:999px;margin-inline-start:6px;';
+        b.textContent = 'مخفي';
+        codeEl.parentNode.appendChild(b);
+      }
+      if (it.hidden === true) card.style.opacity = '0.6';
+    });
+  }
+
   /* ---------- تركيب أزرار الإجراءات في شاشة المخزون ---------- */
   function ensureActions() {
     var scr = document.getElementById('scr-inventory');
@@ -1528,7 +1668,29 @@ window.__FIREBASE_CONFIG__ = {
         if (sel) sel.value = code;
       };
       card.appendChild(btn);
+      if (!card.querySelector('[data-row-edit]')) {
+        var it2 = findItem(code);
+        var rowBox = document.createElement('div');
+        rowBox.className = 'chip-row';
+        rowBox.id = 'invrow-' + code;
+        rowBox.style.cssText = 'margin:-2px 0 8px;flex-wrap:wrap;gap:6px;justify-content:flex-end;';
+        var mk = function (attr, label, fn, style) {
+          var b2 = document.createElement('button');
+          b2.type = 'button'; b2.className = 'chip'; b2.dataset[attr] = code;
+          b2.style.cssText = 'flex:0 0 auto;font-size:11.5px;' + (style || '');
+          b2.textContent = label;
+          b2.onclick = function (ev) { ev.stopPropagation(); fn(code); };
+          rowBox.appendChild(b2);
+        };
+        mk('rowEdit', 'تعديل', openEditItem);
+        mk('rowInfo', 'تفاصيل', openItemDetails);
+        mk('rowHide', (it2 && it2.hidden === true) ? 'إظهار' : 'إخفاء', toggleHide,
+           'background:#FDF1F0;color:#B42318;border-color:#F3C6C1;');
+        card.parentNode.insertBefore(rowBox, card.nextSibling);
+      }
     });
+    ensureCatChips();
+    applyCatFilter();
   }
 
   function hidePlaceholder() {
@@ -1616,7 +1778,7 @@ window.__FIREBASE_CONFIG__ = {
   }
 
   window.__mbridge = {
-    Store: Store, reconcile: reconcile, openAddItem: openAddItem,
+    Store: Store, reconcile: reconcile, openAddItem: openAddItem, openEditItem: openEditItem, openItemDetails: openItemDetails, toggleHide: toggleHide,
     openReceive: openReceive, openAdjust: openAdjust, seed: seed
   };
 
