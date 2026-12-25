@@ -1959,6 +1959,25 @@
       '#posNxRepCard{max-width:100%;box-sizing:border-box;overflow-x:hidden;}',
       '#posNxRepCard .fld-input{max-width:100%;box-sizing:border-box;}',
       '#posNxRepBody{overflow-x:auto;}',
+
+      /* ---------- استحمال الزوم وتكبير الخط ---------- */
+      /* أي عنصر جوه الكروت ما يفرضش عرض أكبر من الشاشة */
+      '.card,.screen,.app-body,.kpi-box,.perm-row,.row-meta{min-width:0;max-width:100%;}',
+      'input,select,textarea,button{max-width:100%;box-sizing:border-box;}',
+      'img,svg,table{max-width:100%;}',
+      '.fld-input{min-width:0;}',
+      /* الجداول بتسكرول جوه نفسها بدل ما تمدّ الصفحة */
+      '.card table{display:block;overflow-x:auto;}',
+      '@media (max-width:360px){',
+      '  .mod-grid{grid-template-columns:1fr;}',
+      '  .kpi-grid{grid-template-columns:1fr;}',
+      '  .hero-kpi .val{font-size:20px;}',
+      '  .pos-totals{grid-template-columns:1fr;}',
+      '  .chip{font-size:11px;padding:4px 8px;}',
+      '  /* أي جريد داخلي مرسوم inline بعمودين يبقى عمود واحد على العرض الضيق */',
+      '  .card[style*="grid-template-columns:1fr 1fr"], .card[style*="grid-template-columns: 1fr 1fr"],',
+      '  .card [style*="grid-template-columns:1fr 1fr"], .card [style*="grid-template-columns: 1fr 1fr"]{grid-template-columns:1fr !important;}',
+      '}',
       /* الشاشات الصغيرة */
       '@media (max-width:480px){',
       '  .app-header{padding-left:10px;padding-right:10px;}',
