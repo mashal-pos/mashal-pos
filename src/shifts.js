@@ -23,12 +23,20 @@
       return Number(s.branch_id) === b && (!s.closed_at || String(s.closed_at) === 'null');
     })[0] || null;
   }
+  /* وقت موحّد: الوردية بتتخزن بتوقيت القاهرة «YYYY-MM-DD HH:mm»،
+     والفواتير بتتخزن ISO بـUTC — مقارنة النص كانت بتعدّي أي فاتورة في نفس اليوم. */
+  function ts(v) {
+    var s = String(v || '').trim();
+    if (!s) return 0;
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T') + ':00+02:00';
+    var t = Date.parse(s);
+    return isFinite(t) ? t : 0;
+  }
   function cashSales(sh) {
-    var d = db(), start = String((sh && sh.opened_at) || '').slice(0, 16), cash = 0, count = 0;
+    var d = db(), startMs = ts(sh && sh.opened_at), cash = 0, count = 0;
     (d.invoices || []).forEach(function (inv) {
       if (String(inv.branch_id) !== String(sh.branch_id)) return;
-      var at = String(inv.created_at || '').slice(0, 16);
-      if (start && at < start) return;
+      if (startMs && ts(inv.created_at) < startMs - 60000) return;
       if (String(inv.payment_method || 'cash').toLowerCase().indexOf('cash') < 0 && String(inv.payment_method || '') !== 'نقدي') return;
       cash += num(inv.total); count++;
     });
@@ -138,7 +146,29 @@
   }, true);
 
   /* زرار إضافي في نفس المكان اللي بيبان فيه حالة الوردية (لو موجود) */
+  /* التصميم بيحط في #shiftInvCount رقم ثابت من القالب (shiftInvoices: 2) وبيزيده محليًا.
+     بنكتب العدّاد الحقيقي من فواتير الوردية المفتوحة، وبنراقب الـspan نفسه
+     عشان أي render من التصميم يرجّع الرقم الثابت ما يفضلش على الشاشة. */
+  function syncCount() {
+    var sp = document.getElementById('shiftInvCount');
+    if (!sp) return;
+    var sh = openShift();
+    var real = String(sh ? cashSales(sh).count : 0);
+    if (sp.textContent !== real) sp.textContent = real;
+  }
+  var mo = null;
+  function observeSpan() {
+    var el = document.getElementById('shiftStatus');
+    if (!el || el.__posShiftObs) return;
+    el.__posShiftObs = true;
+    try {
+      mo = new MutationObserver(function () { syncCount(); });
+      mo.observe(el, { childList: true, characterData: true, subtree: true });
+    } catch (e) {}
+  }
+
   function tagStatus() {
+    observeSpan();
     var el = $('shiftStatus');
     if (!el) return;
     var sh = openShift();
@@ -156,12 +186,7 @@
       el.dataset.posShiftTxt = html;
       el.innerHTML = html;
     }
-    /* التصميم بيكتب في الـspan رقم ثابت من القالب — بنحط العدّاد الحقيقي بعده */
-    var sp = document.getElementById('shiftInvCount');
-    if (sp) {
-      var real = String(sh ? cashSales(sh).count : 0);
-      if (sp.textContent !== real) sp.textContent = real;
-    }
+    syncCount();
   }
   function keepPharmName() {
     var el = $('shiftStatus');
@@ -175,7 +200,7 @@
   setTimeout(function () { keepPharmName(); tagStatus(); }, 3000);
   try { if (window.Store && Store.subscribe) Store.subscribe(tagStatus); } catch (e) {}
   /* الـrender بتاع التصميم بيرجّع الرقم الثابت، فبنصحّحه بعد كل رسم */
-  setInterval(tagStatus, 1500);
+  setInterval(tagStatus, 800);
 
   window.POSShiftUI = { open: openShiftUI, current: openShift };
 })();
