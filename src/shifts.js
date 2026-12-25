@@ -144,12 +144,17 @@
     var sh = openShift();
     el.title = sh ? ('وردية مفتوحة: ' + sh.shift_id) : 'مفيش وردية مفتوحة — اضغط «الوردية» لفتحها';
     /* النص كان ثابت «الوردية: مفتوحة» — بقى بيتغير مع الحالة الحقيقية والعدّاد من الوردية نفسها */
-    var txt = sh
-      ? ('الصيدلي: ' + (el.dataset.pharm || 'الكاشير') + ' • الوردية: مفتوحة (' + cashSales(sh).count + ' فاتورة)')
-      : ('الصيدلي: ' + (el.dataset.pharm || 'الكاشير') + ' • مفيش وردية مفتوحة — اضغط «الوردية» لفتحها');
-    if (el.dataset.posShiftTxt !== txt) {
-      el.dataset.posShiftTxt = txt;
-      el.textContent = txt;
+    /* مهم: التصميم بيحدّث <span id="shiftInvCount"> جوه السطر ده في كل render().
+       لو شيلناه (textContent) الـrender بيرمي والكاشير مايقدرش يضيف صنف للسلة.
+       فبنبني السطر بـinnerHTML مع الحفاظ على الـspan في الحالتين. */
+    var who = el.dataset.pharm || 'الكاشير';
+    var cnt = sh ? cashSales(sh).count : 0;
+    var html = sh
+      ? ('الصيدلي: ' + who + ' • الوردية: مفتوحة (<span id="shiftInvCount">' + cnt + '</span> فاتورة)')
+      : ('الصيدلي: ' + who + ' • مفيش وردية مفتوحة — اضغط «الوردية» لفتحها (<span id="shiftInvCount">0</span>)');
+    if (el.dataset.posShiftTxt !== html) {
+      el.dataset.posShiftTxt = html;
+      el.innerHTML = html;
     }
   }
   function keepPharmName() {

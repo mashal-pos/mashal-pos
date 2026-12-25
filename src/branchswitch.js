@@ -117,6 +117,23 @@
   }
 
 
+
+  /* ---------- حارس سطر الوردية ----------
+     التصميم بيقرا #shiftInvCount في كل render()؛ لو أي سكربت شاله، الـrender بيرمي
+     والسلة بتتجمد. بنرجّعه فورًا لو اختفى. */
+  function guardShiftSpan() {
+    var el = document.getElementById('shiftStatus');
+    if (!el) return;
+    if (document.getElementById('shiftInvCount')) return;
+    var sp = document.createElement('span');
+    sp.id = 'shiftInvCount';
+    sp.textContent = '0';
+    el.appendChild(sp);
+  }
+  var sv = 0;
+  var siv = setInterval(function () { sv++; guardShiftSpan(); if (sv > 600) clearInterval(siv); }, 400);
+  guardShiftSpan();
+
   /* ---------- إصلاح قفل شاشة الدخول ----------
      onAuth في التصميم بينده refreshFromStore() قبل syncOverlay()،
      ولو refreshFromStore وقع (عنصر ناقص) الغلاف بيفضل مقفول والكاشير ما بيدخلش.
@@ -139,6 +156,61 @@
   var gw = 0;
   var giv = setInterval(function () { gw++; wrapOnAuth(); if (gw > 60 || (window.Store && window.Store.onAuth && window.Store.onAuth.__guarded)) clearInterval(giv); }, 200);
   wrapOnAuth();
+
+
+  /* ---------- إدخال الصنف للسلة ----------
+     التصميم بيدوّر على الباركود في d.code بس (اللي هو كود الصنف)، فمسح الباركود
+     الحقيقي زي 000126 مكانش بيلاقي حاجة. هنا بندوّر على الباركود في بيانات المخزن. */
+  /* بنلاقي قيمة الصنف من قائمة الأدوية اللي التصميم نفسه بناها (value = معرّف الصنف) */
+  function drugIdFor(item) {
+    var d = document.getElementById('drugDropdown');
+    if (!d) return '';
+    var opts = [].slice.call(d.options || []);
+    var byCode = null, byName = null;
+    for (var i = 0; i < opts.length; i++) {
+      var o = opts[i];
+      if (!o || !o.value) continue;
+      var txt = String(o.textContent || '');
+      if (txt.indexOf(item.item_code) >= 0) byCode = o.value;
+      if (item.name_ar && txt.indexOf(String(item.name_ar)) >= 0) byName = o.value;
+    }
+    return byCode || byName || '';
+  }
+  document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (!t || t.id !== 'scanInput') return;
+    if (e.key !== 'Enter') return;
+    var q = String(t.value || '').trim().toLowerCase();
+    if (!q) return;
+    var items = [];
+    try { items = (window.Store && Store.read().items) || []; } catch (er) { items = []; }
+    var hit = null;
+    for (var i = 0; i < items.length; i++) {
+      var bc = String(items[i].barcode || '').trim().toLowerCase();
+      if (bc && bc === q) { hit = items[i]; break; }
+    }
+    if (!hit) return;                       /* مش باركود معروف → التصميم يتصرف */
+    var drugId = drugIdFor(hit);
+    if (!drugId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    try { addDrug(drugId); } catch (er) { try { console.error('scan', er && er.message); } catch (e2) {} }
+    t.value = '';
+  }, true);
+
+  /* الضغط على كارت الصنف نفسه (مش زرار «إضافة للفاتورة» بس) يضيفه */
+  document.addEventListener('click', function (e) {
+    var card = e.target && e.target.closest ? e.target.closest('.alt-card') : null;
+    if (!card) return;
+    if (e.target.closest && e.target.closest('.alt-add-btn')) return;
+    var btn = card.querySelector('.alt-add-btn');
+    if (!btn) return;
+    var id = btn.getAttribute('data-alt-id');
+    if (!id) return;
+    e.preventDefault();
+    try { addDrug(id); } catch (er) {}
+  }, true);
 
   /* الزرار بتاع التصميم بيقلب state.branch محليًا — بنمسك الضغطة قبل ما توصل له.
      الضغطات البرمجية (btn.click() من branchlogin) بتعدي عادي عشان الشاشة تتظبط. */

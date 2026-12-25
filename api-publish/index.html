@@ -2800,6 +2800,11 @@
     var to = ($('posNxRepTo') || {}).value || '';
     var br = Number(($('posNxRepBranch') || {}).value || 0);
     var msg = $('posNxRepMsg');
+    if (!token()) {
+      rows = []; render();
+      if (msg) { msg.style.color = '#4b5563'; msg.textContent = 'سجّل دخول الأول — التقرير بيحمّل تلقائي بعد الدخول'; }
+      return;
+    }
     if (msg) { msg.style.color = '#4b5563'; msg.textContent = 'بيحمّل...'; }
     var q = '/api/narcotics?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to) + '&branch_id=' + (br || 0);
     fetch(base() + q, { headers: { authorization: 'Bearer ' + token() } })
@@ -2924,8 +2929,17 @@
     load();
   }
 
+  /* الكارت بيتركب قبل الدخول أحيانًا، فبنعيد التحميل أول ما التوكن يبقى موجود */
+  var lastTok = '';
   var tries = 0;
-  var iv = setInterval(function () { tries++; mount(); if (tries > 40 || document.getElementById(CARD_ID)) clearInterval(iv); }, 500);
+  var iv = setInterval(function () {
+    tries++;
+    mount();
+    var t = token();
+    if (t && t !== lastTok) { lastTok = t; setTimeout(load, 200); }
+    if (tries > 120 && document.getElementById(CARD_ID)) clearInterval(iv);
+  }, 500);
+  if (token()) { lastTok = token(); }
   document.addEventListener('click', function () { setTimeout(mount, 300); }, true);
   window.POSNarcoticsReport = { load: load, rows: function () { return rows.slice(); }, csv: csvText, csvBlob: csvBlob, print: printReport };
 })();
