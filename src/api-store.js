@@ -364,10 +364,10 @@
         if (window.__apiUserName) { var typed = window.__apiUserName(); if (typed) u = typed; }
       }
       return DA.login(u, pass).then(function (r) {
-        return load().then(function () {
-          try { if (typeof window.Store.onAuth === 'function') window.Store.onAuth(DA.me()); } catch (e) {}
-          return r;
-        });
+        /* الدخول نفسه نجح → الشاشة تتفتح فورًا، حتى لو المزامنة وقعت
+           (الكاشير ما يتقفلش بره بسبب سيرفر أو شبكة) */
+        try { if (typeof window.Store.onAuth === 'function') window.Store.onAuth(DA.me()); } catch (e) {}
+        return load().catch(function () { return null; }).then(function () { return r; });
       });
     },
     signOut: function () { return DA.logout(); },

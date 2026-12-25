@@ -116,6 +116,30 @@
     });
   }
 
+
+  /* ---------- إصلاح قفل شاشة الدخول ----------
+     onAuth في التصميم بينده refreshFromStore() قبل syncOverlay()،
+     ولو refreshFromStore وقع (عنصر ناقص) الغلاف بيفضل مقفول والكاشير ما بيدخلش.
+     بنلفّها: ننده الأصل جوه try، وبعدها نشيل الغلاف لو فيه مستخدم داخل. */
+  function wrapOnAuth() {
+    var S = window.Store;
+    if (!S || typeof S.onAuth !== 'function' || S.onAuth.__guarded) return;
+    var orig = S.onAuth;
+    S.onAuth = function (u) {
+      try { orig(u); } catch (e) { try { console.error('onAuth', e && e.message); } catch (e2) {} }
+      try {
+        var ov = document.getElementById('lockOverlay');
+        var me = null;
+        try { me = S.auth && S.auth.currentUser ? S.auth.currentUser() : null; } catch (e) {}
+        if (ov && me) ov.classList.remove('show');
+      } catch (e) {}
+    };
+    S.onAuth.__guarded = true;
+  }
+  var gw = 0;
+  var giv = setInterval(function () { gw++; wrapOnAuth(); if (gw > 60 || (window.Store && window.Store.onAuth && window.Store.onAuth.__guarded)) clearInterval(giv); }, 200);
+  wrapOnAuth();
+
   /* الزرار بتاع التصميم بيقلب state.branch محليًا — بنمسك الضغطة قبل ما توصل له.
      الضغطات البرمجية (btn.click() من branchlogin) بتعدي عادي عشان الشاشة تتظبط. */
   document.addEventListener('click', function (e) {

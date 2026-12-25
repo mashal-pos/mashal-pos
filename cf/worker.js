@@ -678,6 +678,26 @@ async function writeStock(db, user, st) {
 /* مفاتيح منع التكرار لعناصر الطابور الأوفلاين — مربوطة بالطلب نفسه */
 const IDEM = new WeakMap();
 
+/* أعمدة الضريبة والفاتورة الإلكترونية — تتضاف مرة واحدة ولو موجودة بتفشل بهدوء */
+async function ensureTaxColumns(env) {
+  const cols = [
+    'ALTER TABLE items ADD COLUMN tax_rate REAL DEFAULT 0',
+    'ALTER TABLE invoices ADD COLUMN tax REAL DEFAULT 0',
+    'ALTER TABLE invoices ADD COLUMN tax_base REAL DEFAULT 0',
+    'ALTER TABLE invoices ADD COLUMN uuid TEXT'
+  ];
+  for (const c of cols) { try { await env.DB.prepare(c).run(); } catch (e) {} }
+}
+
+/* ضريبة مستخرجة من سعر البيع (الأسعار في الصيدلية شاملة الضريبة):
+   tax = net × rate/(100+rate) — الإجمالي اللي بيدفعه العميل ما بيتغيّرش */
+function taxSplit(net, rate) {
+  const r = Number(rate) || 0;
+  if (r <= 0) return { base: net, tax: 0 };
+  const tax = +(net * r / (100 + r)).toFixed(2);
+  return { base: +(net - tax).toFixed(2), tax: tax };
+}
+
 async function handle(req, env, ctx) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
@@ -795,6 +815,149 @@ async function handle(req, env, ctx) {
       });
       return json({ count: out.length, reports: out });
     }
+    /* إعدادات المنشأة للفاتورة الإلكترونية */
+    if (path === '/api/entity' && (req.method === 'GET' || req.method === 'POST')) {
+      if (user.role !== 'manager') return json({ error: 'إعدادات المنشأة للمدير فقط' }, 403);
+      await ensureTaxColumns(env);
+      const KEYS = ['entity_name', 'entity_tax_no', 'entity_cr', 'entity_address', 'entity_phone'];
+      if (req.method === 'POST') {
+        let b = {}; try { b = await req.json(); } catch (e) { b = {}; }
+        for (const k of KEYS) {
+          if (b[k] === undefined) continue;
+          await env.DB.prepare('INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, String(b[k] == null ? '' : b[k])).run();
+        }
+        await audit(env, user, 'entity.write', 'تحديث بيانات المنشأة', true, 0);
+      }
+      const rows = (await env.DB.prepare('SELECT k, v FROM meta').all()).results || [];
+      const M2 = {}; rows.forEach((r) => { M2[r.k] = r.v; });
+      const out = {};
+      KEYS.forEach((k) => { out[k] = M2[k] || ''; });
+      return json({ ok: true, entity: out });
+    }
+
+    /* تقرير ضريبة القيمة المضافة — مدير فقط */
+    if (path === '/api/tax-report' && req.method === 'GET') {
+      if (user.role !== 'manager') return json({ error: 'تقرير الضريبة للمدير فقط' }, 403);
+      await ensureTaxColumns(env);
+      const from = String(url.searchParams.get('from') || '');
+      const to = String(url.searchParams.get('to') || '');
+      const brSel = Number(url.searchParams.get('branch_id') || 0);
+      const okDate = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x);
+      let sql = 'SELECT invoice_no, branch_id, created_at, subtotal, discount, total, tax, tax_base, lines_json FROM invoices WHERE 1=1';
+      const args = [];
+      if (okDate(from)) { sql += ' AND date(created_at) >= date(?)'; args.push(from); }
+      if (okDate(to)) { sql += ' AND date(created_at) <= date(?)'; args.push(to); }
+      if (brSel === 1 || brSel === 2) { sql += ' AND branch_id = ?'; args.push(brSel); }
+      const invs = (await env.DB.prepare(sql).bind(...args).all()).results || [];
+      let sales = 0, base = 0, tax = 0, byRate = {};
+      for (const r of invs) {
+        sales += Number(r.total || 0);
+        base += Number(r.tax_base || 0);
+        tax += Number(r.tax || 0);
+        let lines = [];
+        try { lines = JSON.parse(r.lines_json || '[]'); } catch (e) { lines = []; }
+        for (const l of lines) {
+          const rt = Number(l.tax_rate || 0);
+          if (!byRate[rt]) byRate[rt] = { rate: rt, base: 0, tax: 0, invoices: 0 };
+          byRate[rt].base += Number(l.tax_base || 0);
+          byRate[rt].tax += Number(l.tax || 0);
+        }
+        Object.keys(byRate).forEach((k) => { byRate[k].invoices = invs.length; });
+      }
+      let purTotal = 0, purTax = 0, purCount = 0;
+      try {
+        let psql = 'SELECT total, lines_json, invoice_date FROM purchases WHERE 1=1';
+        const pargs = [];
+        if (okDate(from)) { psql += ' AND date(invoice_date) >= date(?)'; pargs.push(from); }
+        if (okDate(to)) { psql += ' AND date(invoice_date) <= date(?)'; pargs.push(to); }
+        if (brSel === 1 || brSel === 2) { psql += ' AND branch_id = ?'; pargs.push(brSel); }
+        const prs = (await env.DB.prepare(psql).bind(...pargs).all()).results || [];
+        purCount = prs.length;
+        for (const p of prs) {
+          purTotal += Number(p.total || 0);
+          let pl = [];
+          try { pl = JSON.parse(p.lines_json || '[]'); } catch (e) { pl = []; }
+          for (const l of pl) {
+            const rt = Number(l.tax_rate || 0);
+            if (rt > 0) purTax += Number((Number(l.qty || 0) * Number(l.cost || l.price || 0) * rt / (100 + rt)).toFixed(2));
+          }
+        }
+      } catch (e) {}
+      await audit(env, user, 'tax_report', 'من ' + (from || 'البداية') + ' إلى ' + (to || 'النهارده'), true, brSel || 0);
+      return json({
+        from: from, to: to, branch_id: brSel, invoices: invs.length,
+        sales_total: +sales.toFixed(2), tax_base: +base.toFixed(2), tax_due: +tax.toFixed(2),
+        by_rate: Object.keys(byRate).map((k) => ({ rate: Number(k), base: +byRate[k].base.toFixed(2), tax: +byRate[k].tax.toFixed(2) })),
+        purchases: { count: purCount, total: +purTotal.toFixed(2), tax: +purTax.toFixed(2) }
+      });
+    }
+
+    /* تصدير الفاتورة الإلكترونية — JSON أو CSV، مدير فقط، من غير أي إرسال لمنظومة الضرايب */
+    if (path === '/api/einvoice/export' && req.method === 'GET') {
+      if (user.role !== 'manager') return json({ error: 'تصدير الفاتورة الإلكترونية للمدير فقط' }, 403);
+      await ensureTaxColumns(env);
+      const from = String(url.searchParams.get('from') || '');
+      const to = String(url.searchParams.get('to') || '');
+      const brSel = Number(url.searchParams.get('branch_id') || 0);
+      const fmt = String(url.searchParams.get('format') || 'json').toLowerCase();
+      const okDate = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x);
+      const metaRows = (await env.DB.prepare('SELECT k, v FROM meta').all()).results || [];
+      const M3 = {}; metaRows.forEach((r) => { M3[r.k] = r.v; });
+      const seller = {
+        name: M3['entity_name'] || 'صيدليات د. هاني مشعل',
+        tax_registration: M3['entity_tax_no'] || '',
+        commercial_registration: M3['entity_cr'] || '',
+        address: M3['entity_address'] || ''
+      };
+      let sql = 'SELECT * FROM invoices WHERE 1=1';
+      const args = [];
+      if (okDate(from)) { sql += ' AND date(created_at) >= date(?)'; args.push(from); }
+      if (okDate(to)) { sql += ' AND date(created_at) <= date(?)'; args.push(to); }
+      if (brSel === 1 || brSel === 2) { sql += ' AND branch_id = ?'; args.push(brSel); }
+      sql += ' ORDER BY created_at';
+      const invs = (await env.DB.prepare(sql).bind(...args).all()).results || [];
+      const docs = invs.map((r) => {
+        let lines = [];
+        try { lines = JSON.parse(r.lines_json || '[]'); } catch (e) { lines = []; }
+        return {
+          uuid: r.uuid || '',
+          invoice_number: r.invoice_no,
+          issued_at: r.created_at,
+          branch_id: Number(r.branch_id || 0),
+          seller: seller,
+          buyer: { name: r.customer_name || '', phone: r.phone || '', id: r.customer_id || '' },
+          currency: 'EGP',
+          lines: lines.map((l) => ({
+            item_code: l.item_code, description: l.name_ar || l.item_code, quantity: Number(l.qty || 0),
+            unit_price: Number(l.price != null ? l.price : (l.sell_price != null ? l.sell_price : 0)),
+            discount: Number(l.discount || 0), tax_rate: Number(l.tax_rate || 0),
+            tax_base: Number(l.tax_base || 0), tax_amount: Number(l.tax || 0)
+          })),
+          totals: {
+            subtotal: Number(r.subtotal || 0), discount: Number(r.discount || 0),
+            tax_base: Number(r.tax_base || 0), tax: Number(r.tax || 0), total: Number(r.total || 0)
+          },
+          payment_method: r.payment_method || 'cash'
+        };
+      });
+      await audit(env, user, 'einvoice_export', fmt + ' — ' + docs.length + ' فاتورة', true, brSel || 0);
+      if (fmt === 'csv') {
+        const head = ['uuid', 'invoice_number', 'issued_at', 'branch_id', 'seller_name', 'seller_tax_no', 'seller_cr', 'buyer_name', 'buyer_phone', 'currency', 'item_code', 'description', 'quantity', 'unit_price', 'discount', 'tax_rate', 'tax_base', 'tax_amount', 'subtotal', 'invoice_tax', 'total', 'payment_method'];
+        const rowsOut = [head];
+        docs.forEach((d) => {
+          const L = d.lines.length ? d.lines : [{}];
+          L.forEach((l) => {
+            rowsOut.push([d.uuid, d.invoice_number, d.issued_at, d.branch_id, d.seller.name, d.seller.tax_registration, d.seller.commercial_registration, d.buyer.name, d.buyer.phone, d.currency,
+              l.item_code || '', l.description || '', l.quantity || 0, l.unit_price || 0, l.discount || 0, l.tax_rate || 0, l.tax_base || 0, l.tax_amount || 0,
+              d.totals.subtotal, d.totals.tax, d.totals.total, d.payment_method]);
+          });
+        });
+        const csv = '\ufeff' + rowsOut.map((r) => r.map((c) => { const s2 = String(c == null ? '' : c); return /[",\n]/.test(s2) ? '"' + s2.replace(/"/g, '""') + '"' : s2; }).join(',')).join('\r\n');
+        return new Response(csv, { status: 200, headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="einvoices-' + (from || 'all') + '_' + (to || 'now') + '.csv"' } });
+      }
+      return json({ ok: true, count: docs.length, from: from, to: to, branch_id: brSel, documents: docs });
+    }
+
     /* دفتر المخدرات — تقرير للمدير فقط، بفلترة فترة وفرع */
     if (path === '/api/narcotics' && req.method === 'GET') {
       if (user.role !== 'manager') {
@@ -1025,8 +1188,22 @@ async function handle(req, env, ctx) {
           await audit(env, user, action, 'مرفوض: رقم الفاتورة ' + i.invoice_no + ' مستخدم بالفعل', false, br);
           return json({ error: 'رقم الفاتورة ' + i.invoice_no + ' مستخدم بالفعل — اتطلب رقم جديد من السيرفر', exists: true, invoice_no: i.invoice_no }, 409);
         }
-        await db.prepare('INSERT OR REPLACE INTO invoices (invoice_no,branch_id,user_id,created_at,subtotal,discount,total,payment_method,delivery,customer_id,lines_json,pending_number,customer_name,phone) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-          .bind(i.invoice_no, i.branch_id, i.user_id || user.sub, i.created_at, i.subtotal, i.discount, i.total, i.payment_method || 'cash', i.delivery || 'لا', String(i.customer_id || ''), JSON.stringify(i.lines || []), i.pending_number ? 1 : 0, i.customer_name || '', i.phone || '').run();
+        /* الضريبة: مستخرجة من السعر (شامل) — الإجمالي اللي بيدفعه العميل زي ما هو */
+        await ensureTaxColumns(env);
+        const rateMap = {};
+        try { ((await db.prepare('SELECT item_code, tax_rate FROM items').all()).results || []).forEach((r) => { rateMap[r.item_code] = Number(r.tax_rate || 0); }); } catch (e) {}
+        let taxBase = 0, taxDue = 0;
+        for (const l of (i.lines || [])) {
+          const unitPrice = Number(l.price != null ? l.price : (l.sell_price != null ? l.sell_price : (l.unit_price != null ? l.unit_price : 0))) || 0;
+          const lineNet = +(Number(l.qty || 0) * unitPrice - Number(l.discount || 0)).toFixed(2);
+          const rate = (l.tax_rate != null && [0, 5, 14].indexOf(Number(l.tax_rate)) >= 0) ? Number(l.tax_rate) : (rateMap[l.item_code] || 0);
+          const sp = taxSplit(lineNet, rate);
+          l.tax_rate = rate; l.tax = sp.tax; l.tax_base = sp.base;
+          taxBase += sp.base; taxDue += sp.tax;
+        }
+        const invUuid = i.uuid || (crypto.randomUUID ? crypto.randomUUID() : ('U-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)));
+        await db.prepare('INSERT OR REPLACE INTO invoices (invoice_no,branch_id,user_id,created_at,subtotal,discount,total,payment_method,delivery,customer_id,lines_json,pending_number,customer_name,phone,tax,tax_base,uuid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .bind(i.invoice_no, i.branch_id, i.user_id || user.sub, i.created_at, i.subtotal, i.discount, i.total, i.payment_method || 'cash', i.delivery || 'لا', String(i.customer_id || ''), JSON.stringify(i.lines || []), i.pending_number ? 1 : 0, i.customer_name || '', i.phone || '', +taxDue.toFixed(2), +taxBase.toFixed(2), invUuid).run();
         for (const l of (i.lines || [])) {
           await db.prepare('UPDATE stock SET qty = qty - ? WHERE item_code = ? AND branch_id = ? AND batch_no = (SELECT batch_no FROM stock WHERE item_code = ? AND branch_id = ? ORDER BY expiry_date LIMIT 1)')
             .bind(l.qty, l.item_code, i.branch_id, l.item_code, i.branch_id).run();
@@ -1049,8 +1226,10 @@ async function handle(req, env, ctx) {
       }
       if (action === 'items.price' || action === 'items.write') {
         const it = body.item;
-        await db.prepare('INSERT INTO items (item_code,barcode,name_ar,name_en,active_ing,form,strength,pack_size,cat,unit,cost_price,sell_price,min_stock,strips_per_box,strip_price,requires_rx,controlled,hidden,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_code) DO UPDATE SET barcode=excluded.barcode,name_ar=excluded.name_ar,sell_price=excluded.sell_price,cost_price=excluded.cost_price,hidden=excluded.hidden,updated_at=excluded.updated_at')
-          .bind(it.item_code, it.barcode || '', it.name_ar, it.name_en || '', it.active_ing || '', it.form || '', it.strength || '', it.pack_size || '', it.cat || 'أدوية', it.unit || 'علبة', it.cost_price || 0, it.sell_price || 0, it.min_stock || 0, it.strips_per_box || 0, it.strip_price || 0, it.requires_rx || 'لا', it.controlled || 'لا', it.hidden ? 1 : 0, new Date().toISOString()).run();
+        await ensureTaxColumns(env);
+        const rate = [0, 5, 14].indexOf(Number(it.tax_rate)) >= 0 ? Number(it.tax_rate) : 0;
+        await db.prepare('INSERT INTO items (item_code,barcode,name_ar,name_en,active_ing,form,strength,pack_size,cat,unit,cost_price,sell_price,min_stock,strips_per_box,strip_price,requires_rx,controlled,hidden,updated_at,tax_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_code) DO UPDATE SET barcode=excluded.barcode,name_ar=excluded.name_ar,sell_price=excluded.sell_price,cost_price=excluded.cost_price,hidden=excluded.hidden,updated_at=excluded.updated_at,tax_rate=excluded.tax_rate')
+          .bind(it.item_code, it.barcode || '', it.name_ar, it.name_en || '', it.active_ing || '', it.form || '', it.strength || '', it.pack_size || '', it.cat || 'أدوية', it.unit || 'علبة', it.cost_price || 0, it.sell_price || 0, it.min_stock || 0, it.strips_per_box || 0, it.strip_price || 0, it.requires_rx || 'لا', it.controlled || 'لا', it.hidden ? 1 : 0, new Date().toISOString(), rate).run();
         return json({ ok: true });
       }
       if (action === 'items.delete') {
