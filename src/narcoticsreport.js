@@ -82,9 +82,20 @@
     }).join('\r\n');
   }
 
+  /* BOM كبايتات صريحة (EF BB BF) — مش حرف في نص، عشان Excel على ويندوز يفتح العربي صح */
+  function csvBlob() {
+    var txt = csvText();
+    if (txt.charAt(0) === '\ufeff') txt = txt.slice(1);
+    var body = new TextEncoder().encode(txt);
+    var out = new Uint8Array(3 + body.length);
+    out[0] = 0xEF; out[1] = 0xBB; out[2] = 0xBF;
+    out.set(body, 3);
+    return new Blob([out], { type: 'text/csv;charset=utf-8;' });
+  }
+
   function exportCsv() {
     if (!rows.length) { toast('مفيش أسطر تتصدر', false); return; }
-    var blob = new Blob([csvText()], { type: 'text/csv;charset=utf-8;' });
+    var blob = csvBlob();
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'narcotics-' + (lastMeta.from || 'all') + '_' + (lastMeta.to || today()) + '.csv';
@@ -158,5 +169,5 @@
   var tries = 0;
   var iv = setInterval(function () { tries++; mount(); if (tries > 40 || document.getElementById(CARD_ID)) clearInterval(iv); }, 500);
   document.addEventListener('click', function () { setTimeout(mount, 300); }, true);
-  window.POSNarcoticsReport = { load: load, rows: function () { return rows.slice(); }, csv: csvText, print: printReport };
+  window.POSNarcoticsReport = { load: load, rows: function () { return rows.slice(); }, csv: csvText, csvBlob: csvBlob, print: printReport };
 })();
