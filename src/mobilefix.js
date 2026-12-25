@@ -105,6 +105,26 @@
     } catch (e) {}
   }
 
+  /* شاشة دخول المدير: لو الـcode رسالة سيرفر عربية اعرضها زي ما هي */
+  function wrapMgrAuthError() {
+    try {
+      if (typeof window.mgrAuthError === 'function' && !window.mgrAuthError.__posWrapped) {
+        var orig = window.mgrAuthError;
+        var w = function (code) {
+          var c = String(code || '');
+          if (/[\u0600-\u06FF]/.test(c)) return c;
+          var r = orig(code);
+          if (!c || /خطأ غير معروف/.test(String(r))) return 'بيانات الدخول غلط';
+          return r;
+        };
+        w.__posWrapped = true;
+        window.mgrAuthError = w;
+      }
+    } catch (e) {}
+  }
+  wrapMgrAuthError();
+  setInterval(wrapMgrAuthError, 800);
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inject);
   inject();
   setTimeout(inject, 1500);

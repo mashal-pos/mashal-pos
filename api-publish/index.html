@@ -707,16 +707,31 @@
         var cmap = window.__API_BRANCH_USERS__ || window.__API_CASHIER_USERS__ || {};
         u = cmap[String(br)] || window.__API_USER__ || '';
       } else if (window.__API_PAGE__ === 'manager') {
-        /* المدير: الفرع الأول → manager، الفرع الثاني → cashier2 */
-        var mbr = (typeof window.__loginBranch === 'function') ? window.__loginBranch() : 1;
-        var mmap = window.__API_BRANCH_USERS__ || {};
-        u = mmap[String(mbr)] || window.__API_USER__ || '';
+        /* المدير: الاسم اللي المستخدم كتبه هو اللي يتبعت؛ الخانة الفاضية تاخد الافتراضي */
+        var typedM = '';
+        try { if (typeof window.__apiUserName === 'function') typedM = String(window.__apiUserName() || '').trim(); } catch (e) {}
+        if (!typedM) { var ui = document.getElementById('loginUser'); if (ui) typedM = String(ui.value || '').trim(); }
+        if (!typedM) { var em = String(email || '').trim(); if (em && em.indexOf('@') < 0) typedM = em; }
+        if (typedM) {
+          u = typedM;
+        } else {
+          var mbr = (typeof window.__loginBranch === 'function') ? window.__loginBranch() : 1;
+          var mmap = window.__API_BRANCH_USERS__ || {};
+          u = mmap[String(mbr)] || window.__API_USER__ || '';
+        }
       } else {
         /* الصيدلي: بيكتب اسم المستخدم بنفسه في تصميم محمد */
         u = email || window.__API_USER__ || '';
         if (window.__apiUserName) { var typed = window.__apiUserName(); if (typed) u = typed; }
       }
-      return DA.login(u, pass).then(function (r) {
+      return DA.login(u, pass).catch(function (e) {
+        /* رسالة السيرفر العربي بتتبعت في code عشان شاشة الدخول تعرضها زي ما هي */
+        try {
+          var msg = String((e && e.message) || '').trim();
+          if (e && msg && !/^HTTP \d+$/.test(msg) && /[\u0600-\u06FF]/.test(msg)) e.code = msg;
+        } catch (e2) {}
+        throw e;
+      }).then(function (r) {
         /* الدخول نفسه نجح → الشاشة تتفتح فورًا، حتى لو المزامنة وقعت
            (الكاشير ما يتقفلش بره بسبب سيرفر أو شبكة) */
         try { if (typeof window.Store.onAuth === 'function') window.Store.onAuth(DA.me()); } catch (e) {}
@@ -1119,6 +1134,26 @@
       }
     } catch (e) {}
   }
+
+  /* شاشة دخول المدير: لو الـcode رسالة سيرفر عربية اعرضها زي ما هي */
+  function wrapMgrAuthError() {
+    try {
+      if (typeof window.mgrAuthError === 'function' && !window.mgrAuthError.__posWrapped) {
+        var orig = window.mgrAuthError;
+        var w = function (code) {
+          var c = String(code || '');
+          if (/[\u0600-\u06FF]/.test(c)) return c;
+          var r = orig(code);
+          if (!c || /خطأ غير معروف/.test(String(r))) return 'بيانات الدخول غلط';
+          return r;
+        };
+        w.__posWrapped = true;
+        window.mgrAuthError = w;
+      }
+    } catch (e) {}
+  }
+  wrapMgrAuthError();
+  setInterval(wrapMgrAuthError, 800);
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inject);
   inject();
