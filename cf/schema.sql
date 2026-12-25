@@ -59,7 +59,8 @@ CREATE TABLE deficits (
 DROP TABLE IF EXISTS notifications;
 CREATE TABLE notifications (
   id TEXT PRIMARY KEY, title TEXT, reason TEXT, branch_id INTEGER,
-  user_id TEXT, created_at TEXT, type TEXT, read INTEGER DEFAULT 0
+  user_id TEXT, created_at TEXT, type TEXT, read INTEGER DEFAULT 0,
+  link TEXT                        -- لينك التقرير (بيتضاف تلقائي على القواعد القديمة)
 );
 
 DROP TABLE IF EXISTS shifts;
@@ -86,3 +87,15 @@ CREATE TABLE audit (
 CREATE INDEX idx_audit_ts ON audit(ts);
 
 CREATE TABLE IF NOT EXISTS backups (id TEXT PRIMARY KEY, created_at TEXT, bytes INTEGER, payload TEXT);
+
+/* ---------- تقارير الورديات (تقرير نهاية الشيفت) ---------- */
+CREATE TABLE IF NOT EXISTS shift_reports (
+  report_id TEXT PRIMARY KEY,      -- R-<shift_id>
+  shift_id TEXT, branch_id INTEGER, kind TEXT DEFAULT 'shift',
+  opened_at TEXT, closed_at TEXT,
+  payload TEXT,                    -- لقطة التقرير JSON
+  created_at TEXT,
+  email_state TEXT DEFAULT 'none', -- none|queued|sent|failed|held|no_service|no_recipients
+  email_to TEXT, email_sent_at TEXT, email_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sr_created ON shift_reports(created_at);

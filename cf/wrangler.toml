@@ -8,8 +8,8 @@ database_name = "mashal-pos"
 database_id = "PUT_D1_DATABASE_ID_HERE"
 
 [vars]
-# خليه في Secrets مش هنا: wrangler secret put TOKEN_SECRET
-TOKEN_SECRET = "CHANGE_ME_LONG_RANDOM"
+# TOKEN_SECRET بيتظبط كـSecret مش هنا:  wrangler secret put TOKEN_SECRET
+# (لو حطيته هنا بقيمة وهمية، التوكنات كلها هتتلغي)
 
 [triggers]
-crons = ["0 2 * * *"]
+crons = ["0 2 * * *", "*/15 * * * *"]   # نسخة احتياطية كل يوم + إعادة محاولة إرسال تقارير الورديات

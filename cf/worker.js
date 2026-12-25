@@ -66,7 +66,10 @@ const RULES = {
   'shifts.write': ['manager', 'cashier'],
   'notifications.write': ['manager', 'cashier', 'pharmacist', 'storekeeper'],
   'meta.write': ['manager'],
-  'customers.write': ['manager', 'cashier', 'pharmacist']
+  'customers.write': ['manager', 'cashier', 'pharmacist'],
+  'report.config': ['manager'],
+  'report.send': ['manager'],
+  'report.build': ['manager']
 };
 const allowed = (role, action) => (RULES[action] || []).indexOf(role) >= 0;
 
@@ -99,7 +102,494 @@ async function runBackup(env) {
   return { ok: true, id: id, bytes: payload.length };
 }
 
-async function handle(req, env) {
+/* =====================================================================
+   تقرير نهاية الوردية — بيتولد على السيرفر من D1 لحظة قفل الوردية.
+   نفس معادلات التقارير في الواجهة (POSProfit.stats) بالحرف:
+   المبيعات بعد الخصم، والربح بعد المرتجعات وبتكلفة وقت البيع.
+   تقرير واحد لكل وردية، وجواه قسم لكل فرع.
+   ===================================================================== */
+const CAIRO_MS = 2 * 3600 * 1000;
+const BRANCH_NAMES = { 1: 'المخزن الرئيسي', 2: 'فرع ٢' };
+const RPT_NAVY = '#091326', RPT_GOLD = '#C9A227';
+const num = (v) => { const n = Number(v); return isFinite(n) ? n : 0; };
+const money = (v) => num(v).toFixed(2);
+const pj = (s, d) => { try { const v = JSON.parse(s == null ? '' : s); return v == null ? d : v; } catch (e) { return d; } };
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cairoNow = () => new Date(Date.now() + CAIRO_MS).toISOString().slice(0, 16).replace('T', ' ');
+
+function cairoToIso(local) {
+  let s = String(local || '').trim().replace('T', ' ');
+  if (!s) return null;
+  if (s.length === 16) s += ':00';
+  const d = new Date(s.replace(' ', 'T') + 'Z');
+  if (isNaN(d.getTime())) return null;
+  return new Date(d.getTime() - CAIRO_MS).toISOString();
+}
+function isoToCairo(iso) {
+  const t = new Date(String(iso || '')).getTime();
+  if (isNaN(t)) return String(iso || '').slice(0, 16).replace('T', ' ');
+  return new Date(t + CAIRO_MS).toISOString().slice(0, 16).replace('T', ' ');
+}
+async function qAll(env, sql, ...b) {
+  try { return ((await env.DB.prepare(sql).bind(...b).all()).results) || []; } catch (e) { return []; }
+}
+async function q1(env, sql, ...b) {
+  try { return await env.DB.prepare(sql).bind(...b).first(); } catch (e) { return null; }
+}
+
+/* ---------- إعدادات التقرير (من جدول meta) ---------- */
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
+async function getMetaMap(env) {
+  const rows = await qAll(env, 'SELECT k, v FROM meta');
+  const M = {}; rows.forEach((r) => { M[r.k] = r.v; });
+  return M;
+}
+async function reportConfig(env) {
+  const M = await getMetaMap(env);
+  let emails = [];
+  const raw = (M['report_emails'] !== undefined && M['report_emails'] !== '') ? M['report_emails'] : (M['report_email'] || '');
+  if (raw) {
+    const p = pj(raw, null);
+    emails = Array.isArray(p) ? p : String(raw).split(/[,;\s]+/);
+  }
+  emails = emails.map((x) => String(x || '').trim()).filter((x) => EMAIL_RE.test(x));
+  const names = pj(M['branch_names'], null);
+  return {
+    emails: emails,
+    enabled: String(M['report_enabled'] === undefined ? '1' : M['report_enabled']) !== '0',
+    mode: M['report_mode'] === 'daily' ? 'daily' : 'close',
+    time: /^\d{1,2}:\d{2}$/.test(String(M['report_time'] || '')) ? String(M['report_time']) : '00:00',
+    names: (names && typeof names === 'object') ? names : BRANCH_NAMES,
+    service: env.RESEND_API_KEY ? 'resend' : (env.BREVO_API_KEY ? 'brevo' : (env.REPORT_WEBHOOK_URL ? 'webhook' : '')),
+    from: env.REPORT_FROM || ''
+  };
+}
+
+/* ---------- نفس حساب تقرير الأرباح بالحرف ---------- */
+function statsFor(invoices, returns, itemMap) {
+  const map = {}, pay = {}, hourly = {};
+  let sales = 0, subtotal = 0, discounts = 0, invCount = 0;
+  for (const i of invoices) {
+    invCount++;
+    sales += num(i.total); subtotal += num(i.subtotal); discounts += num(i.discount);
+    const pm = String(i.payment_method || 'cash') || 'cash';
+    pay[pm] = pay[pm] || { count: 0, total: 0 }; pay[pm].count++; pay[pm].total += num(i.total);
+    const hr = String(i.created_at || '').slice(11, 13);
+    if (hr) { hourly[hr] = hourly[hr] || { count: 0, total: 0 }; hourly[hr].count++; hourly[hr].total += num(i.total); }
+    const lines = pj(i.lines_json, []);
+    const lv = (l) => num(l.line_total != null ? l.line_total : num(l.qty) * num(l.unit_price));
+    const s2 = lines.reduce((a, l) => a + lv(l), 0);
+    for (const l of lines) {
+      const k = String(l.item_code);
+      const val = lv(l);
+      const share = s2 > 0 ? (val / s2) * num(i.discount) : 0;
+      const it = itemMap[k];
+      const cost = num(l.unit_cost != null ? l.unit_cost : (it ? it.cost_price : 0));
+      map[k] = map[k] || { code: k, qty: 0, val: 0, cost: 0, retQty: 0, retVal: 0 };
+      map[k].qty += num(l.qty);
+      map[k].val += (val - share);
+      map[k].cost += num(l.qty) * cost;
+    }
+  }
+  let retTotal = 0, retCount = 0;
+  for (const r of returns) {
+    retCount++; retTotal += num(r.total);
+    for (const l of pj(r.lines_json, [])) {
+      const k = String(l.item_code);
+      if (!map[k]) continue;
+      map[k].retQty += num(l.qty);
+      map[k].retVal += num(l.qty) * num(l.price);
+    }
+  }
+  const arr = Object.keys(map).map((k) => {
+    const m = map[k];
+    const netQty = +(m.qty - m.retQty).toFixed(4);
+    const unitCost = m.qty > 0 ? (m.cost / m.qty) : num(itemMap[m.code] ? itemMap[m.code].cost_price : 0);
+    const netVal = +(m.val - m.retVal).toFixed(2);
+    const netCost = +(netQty * unitCost).toFixed(2);
+    return { code: m.code, name: (itemMap[m.code] && itemMap[m.code].name_ar) || m.code, qty: netQty, val: netVal, cost: netCost, profit: +(netVal - netCost).toFixed(2) };
+  }).filter((m) => m.qty !== 0 || m.val !== 0).sort((a, b) => b.val - a.val);
+  const profit = +arr.reduce((a, r) => a + r.profit, 0).toFixed(2);
+  const itemsSold = +arr.reduce((a, r) => a + r.qty, 0).toFixed(3);
+  return {
+    sales: +sales.toFixed(2), subtotal: +subtotal.toFixed(2), discounts: +discounts.toFixed(2),
+    invoices: invCount, avgInvoice: invCount ? +(sales / invCount).toFixed(2) : 0,
+    returns: +retTotal.toFixed(2), returnsCount: retCount, net: +(sales - retTotal).toFixed(2),
+    profit: profit, itemsSold: itemsSold, itemsCount: arr.length,
+    payments: pay, hourly: hourly, top: arr.slice(0, 10), lines: arr
+  };
+}
+
+/* ---------- بناء التقرير ---------- */
+async function buildShiftReport(env, shift, kind, cfg) {
+  cfg = cfg || await reportConfig(env);
+  const from = String(shift.opened_at || '1970-01-01 00:00');
+  const to = String(shift.closed_at || cairoNow());
+  const fromIso = cairoToIso(from) || '1970-01-01T00:00:00.000Z';
+  const toIso = cairoToIso(to) || new Date().toISOString();
+  const expiryLimit = new Date(Date.now() + CAIRO_MS + 90 * 86400000).toISOString().slice(0, 10);
+
+  const itemsRows = await qAll(env, 'SELECT item_code,name_ar,cost_price,min_stock FROM items');
+  const itemMap = {}; itemsRows.forEach((it) => { itemMap[it.item_code] = it; });
+  const staffRows = await qAll(env, 'SELECT user_id,name FROM staff');
+  const staffName = {}; staffRows.forEach((s) => { staffName[s.user_id] = s.name; });
+
+  const branches = [];
+  for (const br of [1, 2]) {
+    const invs = await qAll(env, 'SELECT * FROM invoices WHERE branch_id = ? AND created_at >= ? AND created_at <= ? ORDER BY created_at', br, from, to);
+    const rets = await qAll(env, 'SELECT * FROM returns WHERE branch_id = ? AND created_at >= ? AND created_at <= ? ORDER BY created_at', br, from, to);
+    const st = statsFor(invs, rets, itemMap);
+    const short = await qAll(env, 'SELECT s.item_code, SUM(s.qty) AS qty, i.name_ar, i.min_stock FROM stock s JOIN items i ON i.item_code = s.item_code WHERE s.branch_id = ? GROUP BY s.item_code HAVING SUM(s.qty) <= i.min_stock ORDER BY (i.min_stock - SUM(s.qty)) DESC LIMIT 12', br);
+    const exp = await qAll(env, "SELECT item_code, batch_no, expiry_date, qty FROM stock WHERE branch_id = ? AND qty > 0 AND expiry_date IS NOT NULL AND expiry_date <> '' AND expiry_date <= ? ORDER BY expiry_date LIMIT 10", br, expiryLimit);
+    const defs = await qAll(env, 'SELECT d.item_code, d.qty_short, d.last_invoice, d.settled, i.name_ar FROM deficits d LEFT JOIN items i ON i.item_code = d.item_code WHERE d.branch_id = ? AND d.updated_at >= ? AND d.updated_at <= ? ORDER BY d.updated_at DESC LIMIT 20', br, fromIso, toIso);
+    const ord = await q1(env, 'SELECT COUNT(*) AS c, COALESCE(SUM(total),0) AS t FROM orders WHERE branch_id = ? AND created_at >= ? AND created_at <= ?', br, from, to);
+    const act = await qAll(env, 'SELECT user_id, role, action, COUNT(*) AS c, SUM(CASE WHEN allowed = 0 THEN 1 ELSE 0 END) AS denied, MAX(ts) AS last_ts FROM audit WHERE branch_id = ? AND ts >= ? AND ts <= ? GROUP BY user_id, action ORDER BY c DESC LIMIT 30', br, fromIso, toIso);
+    const invList = invs.slice(-40).map((i) => ({ no: i.invoice_no, at: String(i.created_at || ''), by: staffName[i.user_id] || i.user_id || '', total: num(i.total), discount: num(i.discount), pay: String(i.payment_method || 'cash') }));
+    const retList = rets.slice(-20).map((r) => ({ no: r.return_no, at: String(r.created_at || ''), inv: r.invoice_no || '', total: num(r.total), reason: r.reason || '' }));
+    branches.push({
+      branch_id: br,
+      invoicesList: invList, returnsList: retList,
+      name: (cfg.names && (cfg.names[br] || cfg.names[String(br)])) || BRANCH_NAMES[br] || ('فرع ' + br),
+      sales: st.sales, subtotal: st.subtotal, discounts: st.discounts, invoices: st.invoices, avgInvoice: st.avgInvoice,
+      returns: st.returns, returnsCount: st.returnsCount, net: st.net, profit: st.profit,
+      itemsSold: st.itemsSold, itemsCount: st.itemsCount,
+      payments: st.payments, hourly: st.hourly, top: st.top,
+      shortages: short.map((r) => ({ code: r.item_code, name: r.name_ar || r.item_code, qty: num(r.qty), min: num(r.min_stock) })),
+      expiring: exp.map((r) => ({ code: r.item_code, name: (itemMap[r.item_code] && itemMap[r.item_code].name_ar) || r.item_code, batch: r.batch_no || '', expiry: r.expiry_date || '', qty: num(r.qty) })),
+      deficits: defs.map((r) => ({ code: r.item_code, name: r.name_ar || r.item_code, qty: num(r.qty_short), invoice: r.last_invoice || '', settled: Number(r.settled) === 1 })),
+      orders: { count: num(ord && ord.c), total: +num(ord && ord.t).toFixed(2) },
+      activity: act.map((r) => ({ user: staffName[r.user_id] || r.user_id || '—', role: r.role || '', action: r.action, count: num(r.c), denied: num(r.denied), last: isoToCairo(r.last_ts) }))
+    });
+  }
+
+  const sum = (k) => +branches.reduce((a, b) => a + num(b[k]), 0).toFixed(2);
+  const combined = {
+    sales: sum('sales'), discounts: sum('discounts'), returns: sum('returns'), net: sum('net'),
+    profit: sum('profit'), invoices: branches.reduce((a, b) => a + num(b.invoices), 0),
+    itemsSold: +branches.reduce((a, b) => a + num(b.itemsSold), 0).toFixed(3),
+    itemsCount: branches.reduce((a, b) => a + num(b.itemsCount), 0)
+  };
+  combined.avgInvoice = combined.invoices ? +(combined.sales / combined.invoices).toFixed(2) : 0;
+
+  const bId = Number(shift.branch_id);
+  const bRow = branches.filter((b) => b.branch_id === bId)[0] || branches[0];
+  const cashSales = Object.keys(bRow.payments).filter((k) => /cash|نقدي/i.test(k)).reduce((a, k) => a + num(bRow.payments[k].total), 0);
+  const expected = +(num(shift.opening_cash) + cashSales - num(bRow.returns)).toFixed(2);
+  const drawer = {
+    branch_id: bId, branch_name: bRow.name,
+    opening_cash: num(shift.opening_cash),
+    cash_sales: +cashSales.toFixed(2),
+    cash_returns: num(bRow.returns),
+    expected: expected,
+    counted: num(shift.counted_cash),
+    difference: +(num(shift.counted_cash) - expected).toFixed(2),
+    note: shift.note || '',
+    client_expected: num(shift.expected_cash)
+  };
+
+  return {
+    report_id: 'R-' + (shift.shift_id || Date.now().toString(36)),
+    kind: kind || 'shift',
+    shift_id: shift.shift_id || '',
+    branch_id: bId,
+    opened_at: from, closed_at: to,
+    generated_at: cairoNow(),
+    branches: branches,
+    combined: combined,
+    drawer: drawer,
+    recipients: cfg.emails || []
+  };
+}
+
+/* ---------- تخزين + إشعار + لينك موقّع ---------- */
+let RPT_TABLES_READY = false;
+async function ensureReportTables(env) {
+  if (RPT_TABLES_READY) return true;
+  try {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS shift_reports (report_id TEXT PRIMARY KEY, shift_id TEXT, branch_id INTEGER, kind TEXT DEFAULT 'shift', opened_at TEXT, closed_at TEXT, payload TEXT, created_at TEXT, email_state TEXT DEFAULT 'none', email_to TEXT, email_sent_at TEXT, email_error TEXT)").run();
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_sr_created ON shift_reports(created_at)').run();
+  } catch (e) {}
+  RPT_TABLES_READY = true;
+  return true;
+}
+async function saveReport(env, rep) {
+  await ensureReportTables(env);
+  await env.DB.prepare("INSERT INTO shift_reports (report_id,shift_id,branch_id,kind,opened_at,closed_at,payload,created_at,email_state,email_to) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(report_id) DO UPDATE SET payload=excluded.payload, closed_at=excluded.closed_at, email_to=excluded.email_to, email_state=CASE WHEN shift_reports.email_state = 'sent' THEN 'sent' ELSE excluded.email_state END")
+    .bind(rep.report_id, rep.shift_id || '', Number(rep.branch_id) || 0, rep.kind || 'shift', rep.opened_at || '', rep.closed_at || '', JSON.stringify(rep), new Date().toISOString(), rep.email_state || 'none', (rep.recipients || []).join(','))
+    .run();
+}
+let NOTIF_LINK_READY = false;
+async function ensureNotifLink(env) {
+  if (NOTIF_LINK_READY) return true;
+  try { await env.DB.prepare('ALTER TABLE notifications ADD COLUMN link TEXT').run(); } catch (e) {}
+  NOTIF_LINK_READY = true;
+  return true;
+}
+async function notifyReport(env, rep, link) {
+  try {
+    await ensureNotifLink(env);
+    const c = rep.combined || {};
+    const title = 'تقرير وردية ' + (rep.shift_id || '') + ' جاهز';
+    const reason = 'مبيعات ' + money(c.sales) + ' · ربح ' + money(c.profit) + ' · ' + (rep.drawer ? rep.drawer.branch_name : '');
+    await env.DB.prepare('INSERT OR REPLACE INTO notifications (id,title,reason,branch_id,user_id,created_at,type,read,link) VALUES (?,?,?,?,?,?,?,0,?)')
+      .bind('N-' + rep.report_id, title, reason, Number(rep.branch_id) || 0, '', cairoNow(), 'shift_report', link || '').run();
+  } catch (e) { console.error('notifyReport', e); }
+}
+async function hmacHex(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg));
+  return buf2hex(new Uint8Array(sig)).slice(0, 32);
+}
+async function reportToken(secret, id) {
+  const exp = Date.now() + 180 * 24 * 3600 * 1000;
+  return exp + '.' + (await hmacHex(secret, id + '|' + exp));
+}
+async function reportTokenOk(secret, id, t) {
+  const p = String(t || '').split('.');
+  if (p.length !== 2) return false;
+  const exp = Number(p[0]);
+  if (!exp || exp < Date.now()) return false;
+  return (await hmacHex(secret, id + '|' + exp)) === p[1];
+}
+
+/* ---------- صفحة التقرير (HTML جاهز للطباعة وللإيميل) ---------- */
+function rptPlural(n, one, two, few, many) {
+  const v = Number(n) || 0;
+  if (v === 1) return one;
+  if (v === 2) return two;
+  if (v >= 3 && v <= 10) return few;
+  return many;
+}
+function rptDate(v) {
+  const s = String(v || '');
+  if (!s) return '—';
+  return '<span class="d">' + esc(s) + '</span>';
+}
+function rptKpi(label, value, cls) {
+  return '<div class="kpi ' + (cls || '') + '"><div class="l">' + esc(label) + '</div><div class="v num">' + esc(value) + '</div></div>';
+}
+function rptTable(head, rows, emptyText) {
+  if (!rows || !rows.length) return '<div class="muted">' + esc(emptyText || 'مفيش بيانات') + '</div>';
+  return '<table><thead><tr>' + head.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map((r) => '<tr>' + r.map((c, i) => '<td' + (i ? ' class="num"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table>';
+}
+function renderReportHtml(rep, opts) {
+  opts = opts || {};
+  const c = rep.combined || {}, d = rep.drawer || {};
+  const css = [
+    ':root{--navy:#091326;--gold:#C9A227;--ink:#0B1220;--mut:#6B7280;--line:#E5E7EB;--green:#0B7A3B;--red:#B42318}',
+    '*{box-sizing:border-box}',
+    'body{margin:0;background:#F5F6F8;color:var(--ink);font-family:Tahoma,"Segoe UI",Arial,sans-serif}',
+    '.wrap{max-width:900px;margin:0 auto;padding:14px}',
+    '.head{background:var(--navy);color:#fff;border-radius:14px;padding:16px;position:relative;overflow:hidden}',
+    '.head:after{content:"";position:absolute;inset-inline-start:-40px;top:-40px;width:150px;height:150px;border-radius:50%;background:rgba(201,162,39,.16)}',
+    '.brand{font-size:17px;font-weight:900}.brand b{color:var(--gold)}',
+    '.sub{font-size:12px;opacity:.85;margin-top:4px}',
+    '.head .row{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:11.5px;margin-top:10px}',
+    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:12px 0}',
+    '.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px}',
+    '.kpi .l{font-size:11px;color:var(--mut);font-weight:800}',
+    '.kpi .v{font-size:16px;font-weight:900;margin-top:3px}',
+    '.kpi.gold{border-color:rgba(201,162,39,.55);background:linear-gradient(180deg,#fffdf6,#fff)}',
+    '.kpi.green .v{color:var(--green)}.kpi.red .v{color:var(--red)}',
+    '.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}',
+    '.ct{font-size:13.5px;font-weight:900;margin-bottom:8px;display:flex;align-items:center;gap:7px}',
+    '.ct i{width:8px;height:8px;border-radius:2px;background:var(--gold);display:inline-block}',
+    '.ct .tag{margin-inline-start:auto;font-size:10.5px;font-weight:800;color:var(--mut)}',
+    'table{width:100%;border-collapse:collapse;font-size:11.5px}',
+    'th,td{padding:5px 6px;border-bottom:1px solid #EEF0F3;text-align:right}',
+    'th{background:#F8F9FB;font-size:11px;color:#374151}',
+    '.num{font-variant-numeric:tabular-nums;white-space:nowrap}',
+    '.muted{color:var(--mut);font-size:11.5px}',
+    '.d{direction:ltr;unicode-bidi:isolate;display:inline-block}',
+    '.badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:800;background:#F3F4F6}',
+    '.badge.ok{background:#E8F5EC;color:var(--green)}.badge.bad{background:#FDECEA;color:var(--red)}',
+    '.bar{height:7px;border-radius:4px;background:#EEF0F3;overflow:hidden;margin-top:3px}',
+    '.bar>span{display:block;height:100%;background:var(--gold)}',
+    '.bar.blue>span{background:var(--navy)}',
+    '.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}',
+    '.btn{display:inline-block;background:var(--navy);color:#fff;border:0;border-radius:10px;padding:11px 18px;font-weight:900;font-size:13px;text-decoration:none;margin:4px 0}',
+    '.foot{text-align:center;color:var(--mut);font-size:10.5px;margin:14px 0 8px;line-height:1.7}',
+    '@media(max-width:560px){.two{grid-template-columns:1fr}}',
+    '@media print{body{background:#fff}.no-print{display:none!important}.card,.head{break-inside:avoid}@page{size:A4;margin:10mm}}'
+  ].join('');
+
+  const head = '<div class="head">' +
+    '<div class="brand">صيدليات د. هاني <b>مشعل</b></div>' +
+    '<div class="sub">تقرير وردية' + (rep.shift_id ? ' — ' + esc(rep.shift_id) : '') + '</div>' +
+    '<div class="row"><span>الفرع اللي قفل: ' + esc(d.branch_name || ('فرع ' + rep.branch_id)) + '</span>' +
+    '<span>فتح: ' + rptDate(rep.opened_at) + '</span><span>قفل: ' + rptDate(rep.closed_at) + '</span>' +
+    '<span>اتولد: ' + rptDate(rep.generated_at) + '</span></div></div>';
+
+  const total = '<div class="card"><div class="ct"><i></i>إجمالي الوردية — الفرعين</div><div class="grid">' +
+    rptKpi('المبيعات', money(c.sales), 'gold') + rptKpi('عدد الفواتير', String(c.invoices || 0)) +
+    rptKpi('متوسط الفاتورة', money(c.avgInvoice)) + rptKpi('الخصومات', money(c.discounts)) +
+    rptKpi('المرتجعات', money(c.returns)) + rptKpi('الصافي بعد المرتجع', money(c.net)) +
+    rptKpi('الربح', money(c.profit), 'green') + rptKpi('الأصناف المباعة', String(c.itemsSold || 0)) +
+    '</div></div>';
+
+  const drawer = '<div class="card"><div class="ct"><i></i>تسليم الدرج — ' + esc(d.branch_name || '') + '</div><div class="grid">' +
+    rptKpi('نقدية افتتاحية', money(d.opening_cash)) + rptKpi('مبيعات نقدية', money(d.cash_sales)) +
+    rptKpi('مرتجعات نقدية', money(d.cash_returns)) + rptKpi('المتوقع في الدرج', money(d.expected)) +
+    rptKpi('المعدود فعليًا', money(d.counted)) +
+    rptKpi('الفرق', money(d.difference), num(d.difference) === 0 ? 'green' : 'red') +
+    '</div>' + (num(d.client_expected) && Math.abs(num(d.client_expected) - num(d.expected)) > 0.009
+      ? '<div class="muted">ملاحظة: المتوقع المحسوب على السيرفر ' + money(d.expected) + '، واللي اتسجل من شاشة الوردية ' + money(d.client_expected) + '.</div>' : '') +
+    (d.note ? '<div class="muted" style="margin-top:6px;">ملاحظة التسليم: ' + esc(d.note) + '</div>' : '') + '</div>';
+
+  const branchCards = (rep.branches || []).map((b) => {
+    const payRows = Object.keys(b.payments || {}).map((k) => [esc(k === 'cash' ? 'نقدي' : (k === 'card' ? 'فيزا' : (k === 'credit' ? 'آجل' : k))), String(b.payments[k].count), money(b.payments[k].total)]);
+    const topRows = (b.top || []).map((t, i) => [String(i + 1), esc(t.name), money(t.qty), money(t.val), money(t.profit)]);
+    const roleAr = { manager: 'مدير', cashier: 'كاشير', pharmacist: 'صيدلي', storekeeper: 'مخزن', accountant: 'حسابات' };
+    const actAr = { 'invoices.write': 'بيعة/فاتورة', 'returns.write': 'مرتجع', 'items.write': 'تعديل صنف', 'items.price': 'تعديل سعر', 'items.delete': 'حذف/إخفاء صنف', 'stock.write': 'حركة مخزون', 'shifts.write': 'وردية/درج', 'staff.write': 'موظف', 'login': 'دخول', 'logout': 'خروج', 'export': 'تصدير', 'deficits.settle': 'تسوية نقص', 'notifications.write': 'إشعار', 'meta.write': 'إعدادات', 'customers.write': 'عميل', 'prescriptions.read': 'وصفة' };
+    const actRows = (b.activity || []).slice(0, 12).map((a) => [esc(a.user), esc(roleAr[a.role] || a.role), esc(actAr[a.action] || a.action), String(a.count), a.denied ? '<span class="badge bad">' + a.denied + ' مرفوض</span>' : '—', esc(a.last)]);
+    const defRows = (b.deficits || []).map((x) => [esc(x.name), esc(x.code), money(x.qty), esc(x.invoice), x.settled ? 'اتظبط' : 'لسه']);
+    const shortRows = (b.shortages || []).map((s) => [esc(s.name), esc(s.code), money(s.qty), money(s.min)]);
+    const expRows = (b.expiring || []).map((x) => [esc(x.name), esc(x.batch), esc(x.expiry), money(x.qty)]);
+    const hours = Object.keys(b.hourly || {}).sort();
+    const maxH = Math.max.apply(null, hours.map((h) => num(b.hourly[h].total)).concat([1]));
+    const hourBars = hours.length ? '<div class="two" style="margin-top:8px;">' + hours.map((h) =>
+      '<div><div class="muted" style="display:flex;justify-content:space-between;"><span>' + esc(h) + ':00</span><span class="num">' + money(b.hourly[h].total) + '</span></div><div class="bar' + (Number(h) % 2 ? '' : ' blue') + '"><span style="width:' + Math.max(4, (num(b.hourly[h].total) / maxH) * 100) + '%"></span></div></div>').join('') + '</div>' : '';
+
+    const invRows = (b.invoicesList || []).map((i) => [esc(i.at.slice(11)), esc(i.no), esc(i.by), money(i.discount), money(i.total), esc(i.pay === 'cash' ? 'نقدي' : (i.pay === 'card' ? 'فيزا' : i.pay))]);
+    const retRows = (b.returnsList || []).map((r) => [esc(r.at.slice(11)), esc(r.no), esc(r.inv), money(r.total), esc(r.reason)]);
+    return '<div class="card"><div class="ct"><i></i>' + esc(b.name) + ' (فرع ' + esc(b.branch_id) + ')<span class="tag">' +
+      (num(b.invoices) ? b.invoices + ' ' + rptPlural(b.invoices, 'فاتورة', 'فاتورتين', 'فواتير', 'فاتورة') : 'مفيش مبيعات') + '</span></div>' +
+      '<div class="grid">' + rptKpi('المبيعات', money(b.sales)) + rptKpi('الفواتير', String(b.invoices)) +
+      rptKpi('متوسط الفاتورة', money(b.avgInvoice)) + rptKpi('الخصومات', money(b.discounts)) +
+      rptKpi('المرتجعات', money(b.returns)) + rptKpi('الصافي', money(b.net)) +
+      rptKpi('الربح', money(b.profit), num(b.profit) < 0 ? 'red' : 'green') + rptKpi('الأصناف المباعة', String(b.itemsSold)) + '</div>' +
+      (payRows.length ? '<div class="ct" style="margin-top:6px;font-size:12px;">طرق الدفع</div>' + rptTable(['الطريقة', 'عدد', 'الإجمالي'], payRows) : '') +
+      hourBars +
+      (topRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">أكتر ١٠ أصناف مبيعًا</div>' + rptTable(['#', 'الصنف', 'الكمية', 'القيمة', 'الربح'], topRows) : '') +
+      (shortRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">نواقص المخزون (الرصيد ≤ الحد الأدنى)</div>' + rptTable(['الصنف', 'الكود', 'الرصيد', 'الحد الأدنى'], shortRows) : '') +
+      (expRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">قرب انتهاء الصلاحية (٩٠ يوم)</div>' + rptTable(['الصنف', 'التشغيلة', 'الصلاحية', 'الرصيد'], expRows) : '') +
+      (defRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">نواقص اتسجلت في الوردية</div>' + rptTable(['الصنف', 'الكود', 'النقص', 'الفاتورة', 'الحالة'], defRows) : '') +
+      (invRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">فواتير الوردية' + (num(b.invoices) > invRows.length ? ' (آخر ' + invRows.length + ' من ' + b.invoices + ')' : '') + '</div>' + rptTable(['الساعة', 'الفاتورة', 'الكاشير', 'الخصم', 'الإجمالي', 'الدفع'], invRows) : '') +
+      (retRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">مرتجعات الوردية</div>' + rptTable(['الساعة', 'المرتجع', 'الفاتورة', 'القيمة', 'السبب'], retRows) : '') +
+      (actRows.length ? '<div class="ct" style="margin-top:8px;font-size:12px;">حركة المستخدمين في الوردية</div>' + rptTable(['المستخدم', 'الدور', 'العملية', 'مرات', 'مرفوض', 'آخر مرة'], actRows) : '') +
+      '<div class="muted" style="margin-top:6px;">طلبات جديدة في الوردية: ' + (b.orders ? b.orders.count : 0) + ' — بإجمالي ' + money(b.orders ? b.orders.total : 0) + '</div>' +
+      '</div>';
+  }).join('');
+
+  const link = opts.link || rep.link || '';
+  const btn = opts.email && link
+    ? '<div style="text-align:center;margin:12px 0;"><a class="btn" href="' + esc(link) + '" target="_blank">افتح التقرير على النت</a></div>'
+    : (opts.email ? '' : '<div class="no-print" style="text-align:center;margin:12px 0;"><button class="btn" onclick="window.print()">طباعة التقرير A4</button></div>');
+
+  return '<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>تقرير وردية ' + esc(rep.shift_id || '') + ' — صيدليات هاني مشعل</title><style>' + css + '</style></head><body><div class="wrap">' +
+    head + total + drawer + branchCards + btn +
+    '<div class="foot">تقرير اتولد تلقائي على السيرفر من قاعدة بيانات الصيدلية لحظة قفل الوردية.<br>صيدليات د. هاني مشعل — ' + esc(rep.generated_at || '') + '</div>' +
+    '</div></body></html>';
+}
+
+function reportText(rep, link) {
+  const c = rep.combined || {}, d = rep.drawer || {};
+  const L = [];
+  L.push('صيدليات د. هاني مشعل — تقرير وردية ' + (rep.shift_id || ''));
+  L.push('فتح: ' + (rep.opened_at || '') + '  |  قفل: ' + (rep.closed_at || ''));
+  L.push('الفرع اللي قفل: ' + (d.branch_name || ''));
+  L.push('');
+  L.push('الإجمالي: مبيعات ' + money(c.sales) + ' | فواتير ' + (c.invoices || 0) + ' | خصومات ' + money(c.discounts) + ' | مرتجعات ' + money(c.returns) + ' | صافي ' + money(c.net) + ' | ربح ' + money(c.profit) + ' | أصناف ' + (c.itemsSold || 0));
+  L.push('الدرج: افتتاحي ' + money(d.opening_cash) + ' | نقدي ' + money(d.cash_sales) + ' | متوقع ' + money(d.expected) + ' | معدود ' + money(d.counted) + ' | فرق ' + money(d.difference));
+  (rep.branches || []).forEach((b) => {
+    L.push('');
+    L.push('— ' + b.name + ': مبيعات ' + money(b.sales) + ' | فواتير ' + b.invoices + ' | مرتجعات ' + money(b.returns) + ' | ربح ' + money(b.profit) + ' | أصناف ' + b.itemsSold);
+    (b.top || []).slice(0, 5).forEach((t, i) => L.push('   ' + (i + 1) + ') ' + t.name + ' — ' + money(t.qty) + ' × = ' + money(t.val)));
+    if ((b.shortages || []).length) L.push('   نواقص: ' + b.shortages.slice(0, 5).map((s) => s.name + ' (' + money(s.qty) + ')').join('، '));
+  });
+  if (link) { L.push(''); L.push('التقرير كامل: ' + link); }
+  return L.join('\n');
+}
+
+/* ---------- الإرسال ---------- */
+async function sendReportEmail(env, rep, cfg) {
+  cfg = cfg || {};
+  const to = (cfg.emails || rep.recipients || []).slice(0, 10);
+  if (!to.length) return { ok: false, error: 'no_recipients' };
+  const link = rep.link || '';
+  const subject = 'تقرير وردية ' + (rep.shift_id || '') + ' — ' + (rep.drawer ? rep.drawer.branch_name : '') + ' — ' + money((rep.combined || {}).sales);
+  const html = renderReportHtml(rep, { email: true, link: link });
+  const text = reportText(rep, link);
+  try {
+    if (env.RESEND_API_KEY) {
+      const r = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ from: cfg.from || env.REPORT_FROM || 'صيدليات هاني مشعل <onboarding@resend.dev>', to: to, subject: subject, html: html, text: text })
+      });
+      const j = await r.json().catch(() => ({}));
+      return r.ok ? { ok: true, id: (j && j.id) || '' } : { ok: false, error: String((j && (j.message || j.error)) || ('http ' + r.status)).slice(0, 200) };
+    }
+    /* قناة عامة: أي جسر إرسال خارجي (واتساب ويب على جهاز الصيدلية، تلجرام، غيره)
+       بيستقبل التقرير JSON وفيه HTML جاهز — من غير أي تعديل في الكود */
+    if (env.REPORT_WEBHOOK_URL) {
+      const r = await fetch(env.REPORT_WEBHOOK_URL, {
+        method: 'POST',
+        headers: Object.assign({ 'content-type': 'application/json' }, env.REPORT_WEBHOOK_TOKEN ? { authorization: 'Bearer ' + env.REPORT_WEBHOOK_TOKEN } : {}),
+        body: JSON.stringify({ channel: 'webhook', report_id: rep.report_id, shift_id: rep.shift_id || '', subject: subject, to: to, link: link, text: text, html: html, report: rep })
+      });
+      const t = await r.text().catch(() => '');
+      return r.ok ? { ok: true, id: 'webhook' } : { ok: false, error: ('webhook ' + r.status + ' ' + t).slice(0, 200) };
+    }
+    if (env.BREVO_API_KEY) {
+      const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ sender: { email: env.REPORT_FROM_EMAIL || 'noreply@mashal-pos.example', name: 'صيدليات هاني مشعل' }, to: to.map((e) => ({ email: e })), subject: subject, htmlContent: html, textContent: text })
+      });
+      const j = await r.json().catch(() => ({}));
+      return r.ok ? { ok: true, id: String((j && j.messageId) || '') } : { ok: false, error: String((j && (j.message || j.code)) || ('http ' + r.status)).slice(0, 200) };
+    }
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e).slice(0, 200) };
+  }
+  return { ok: false, error: 'no_email_service' };
+}
+
+async function prepareShiftReport(env, shift, base) {
+  const cfg = await reportConfig(env);
+  if (!cfg.enabled) return null;
+  const rep = await buildShiftReport(env, shift, 'shift', cfg);
+  const t = await reportToken(env.TOKEN_SECRET || 'change-me', rep.report_id);
+  rep.link = String(base || '').replace(/\/+$/, '') + '/api/report?id=' + encodeURIComponent(rep.report_id) + '&t=' + t;
+  rep.email_state = !cfg.emails.length ? 'no_recipients' : (cfg.mode === 'daily' ? 'held' : (cfg.service ? 'queued' : 'no_service'));
+  await saveReport(env, rep);
+  await notifyReport(env, rep, rep.link);
+  rep.wantEmail = cfg.mode === 'close' && cfg.emails.length > 0 && !!cfg.service;
+  rep.cfg = cfg;
+  return rep;
+}
+async function emailReportNow(env, rep) {
+  if (!rep || !rep.wantEmail) return null;
+  const r = await sendReportEmail(env, rep, rep.cfg);
+  try {
+    await env.DB.prepare('UPDATE shift_reports SET email_state=?, email_to=?, email_sent_at=?, email_error=? WHERE report_id=?')
+      .bind(r.ok ? 'sent' : 'failed', (rep.cfg.emails || []).join(','), r.ok ? new Date().toISOString() : null, r.ok ? '' : String(r.error || '').slice(0, 200), rep.report_id).run();
+  } catch (e) {}
+  return r;
+}
+async function retryPendingEmails(env) {
+  const cfg = await reportConfig(env);
+  if (!cfg.service || !cfg.emails.length) return 0;
+  const dueDaily = cfg.mode === 'daily' && cairoNow().slice(11, 16) >= cfg.time;
+  const rows = await qAll(env, "SELECT * FROM shift_reports WHERE email_state IN ('queued','failed','no_service','held') AND created_at >= ? ORDER BY created_at DESC LIMIT 8", new Date(Date.now() - 3 * 86400000).toISOString());
+  if (!rows.length) return 0;
+  let n = 0;
+  for (const row of rows) {
+    if (row.email_state === 'held' && !dueDaily) continue;
+    const rep = pj(row.payload, null);
+    if (!rep) continue;
+    rep.cfg = cfg; rep.wantEmail = true;
+    const r = await emailReportNow(env, rep);
+    if (r && r.ok) n++;
+  }
+  return n;
+}
+
+async function handle(req, env, ctx) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
     const secret = env.TOKEN_SECRET || 'change-me';
@@ -158,10 +648,52 @@ async function handle(req, env) {
       return json({ token, user: { id: row.user_id, name: row.name, role: row.role, branch_id: row.branch_id }, expires_at: new Date(exp).toISOString() });
     }
 
+    /* صفحة تقرير الوردية — لينك موقّع يتفتح من الإيميل أو الإشعار من غير تسجيل دخول */
+    if (path === '/api/report' && req.method === 'GET') {
+      const rid = String(url.searchParams.get('id') || '');
+      const tk = String(url.searchParams.get('t') || '');
+      const htmlHeaders = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' };
+      await ensureReportTables(env);
+      const row = await env.DB.prepare('SELECT * FROM shift_reports WHERE report_id = ?').bind(rid).first();
+      if (!row) return new Response('<!doctype html><html dir="rtl" lang="ar"><body style="font-family:Tahoma;padding:24px;">التقرير مش موجود.</body></html>', { status: 404, headers: htmlHeaders });
+      let okLink = tk ? await reportTokenOk(secret, rid, tk) : false;
+      if (!okLink) {
+        const u0 = await verify((req.headers.get('authorization') || '').replace('Bearer ', ''), secret);
+        okLink = !!(u0 && u0.role === 'manager');
+      }
+      if (!okLink) return json({ error: 'اللينك مش صالح أو انتهت صلاحيته' }, 401);
+      const rep0 = pj(row.payload, {});
+      if (String(url.searchParams.get('format') || '') === 'json') {
+        return json({ report: rep0, email_state: row.email_state, email_to: row.email_to, email_sent_at: row.email_sent_at, email_error: row.email_error });
+      }
+      return new Response(renderReportHtml(rep0, { link: rep0.link || '' }), { status: 200, headers: htmlHeaders });
+    }
+
     const user = await verify((req.headers.get('authorization') || '').replace('Bearer ', ''), secret);
     if (!user) return json({ error: 'محتاج تسجيل دخول' }, 401);
     const sess = await env.DB.prepare('SELECT revoked FROM sessions WHERE jti = ?').bind(String(user.jti || '')).first();
     if (!sess || Number(sess.revoked) === 1) return json({ error: 'الجلسة انتهت — سجّل دخول تاني', session: 'revoked' }, 401);
+
+    /* قائمة تقارير الورديات + إعدادات التقرير (مدير فقط) */
+    if (path === '/api/reports' && req.method === 'GET') {
+      if (user.role !== 'manager') return json({ error: 'التقارير للمدير فقط' }, 403);
+      await ensureReportTables(env);
+      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 15)));
+      const rows = await qAll(env, 'SELECT report_id, shift_id, branch_id, kind, opened_at, closed_at, created_at, email_state, email_to, email_error, email_sent_at, payload FROM shift_reports ORDER BY created_at DESC LIMIT ' + limit);
+      const out = rows.map((r) => {
+        const p = pj(r.payload, {});
+        const c = p.combined || {};
+        return { report_id: r.report_id, shift_id: r.shift_id, branch_id: r.branch_id, opened_at: r.opened_at, closed_at: r.closed_at,
+          sales: num(c.sales), profit: num(c.profit), invoices: num(c.invoices), link: p.link || '',
+          email_state: r.email_state || '', email_to: r.email_to || '', email_error: r.email_error || '', email_sent_at: r.email_sent_at || '' };
+      });
+      return json({ count: out.length, reports: out });
+    }
+    if (path === '/api/report-config' && req.method === 'GET') {
+      if (user.role !== 'manager') return json({ error: 'للمدير فقط' }, 403);
+      const cfg = await reportConfig(env);
+      return json({ config: { emails: cfg.emails, enabled: cfg.enabled, mode: cfg.mode, time: cfg.time }, service: cfg.service, from: cfg.from });
+    }
 
     /* تسجيل الخروج — يلغي التوكن الحالي */
     if (path === '/api/logout' && req.method === 'POST') {
@@ -465,7 +997,20 @@ async function handle(req, env) {
         const closedAt = sh.closed_at || cairo(Date.now());
         await db.prepare('UPDATE shifts SET closed_at=?, expected_cash=?, counted_cash=?, difference=?, note=? WHERE shift_id=?')
           .bind(closedAt, expected, counted, diff, note, cur.shift_id).run();
-        return json({ ok: true, mode: 'close', shift_id: cur.shift_id, branch_id: cur.branch_id, opened_at: cur.opened_at, closed_at: closedAt, expected_cash: expected, counted_cash: counted, difference: diff, note: note });
+        const closedShift = { shift_id: cur.shift_id, branch_id: cur.branch_id, opened_at: cur.opened_at, closed_at: closedAt, opening_cash: num(cur.opening_cash), expected_cash: expected, counted_cash: counted, difference: diff, note: note };
+        /* تقرير الوردية: يتولد على السيرفر، ويتحفظ، ويتبعت إشعار بلينك، والإيميل بعده */
+        let reportOut = null;
+        try {
+          const rp = await prepareShiftReport(env, closedShift, url.origin);
+          if (rp) {
+            reportOut = { report_id: rp.report_id, link: rp.link, email_state: rp.email_state };
+            if (rp.wantEmail) {
+              const job = emailReportNow(env, rp).catch((e) => console.error('report email', e));
+              if (ctx && ctx.waitUntil) ctx.waitUntil(job); else await job;
+            }
+          }
+        } catch (e) { console.error('shift report', e); }
+        return json({ ok: true, mode: 'close', shift_id: closedShift.shift_id, branch_id: closedShift.branch_id, opened_at: closedShift.opened_at, closed_at: closedAt, expected_cash: expected, counted_cash: counted, difference: diff, note: note, report: reportOut });
       }
       if (action === 'notifications.write') {
         const n = body.notification || {};
@@ -506,6 +1051,45 @@ async function handle(req, env) {
           .bind(id, c.name, c.phone || '', c.address || '', br, c.note || '', Number(c.balance || 0), c.created_at || now, now).run();
         return json({ ok: true, customer_id: id, branch_id: br, created: !cur });
       }
+      if (action === 'report.config') {
+        const c = body.config || {};
+        let emails = Array.isArray(c.emails) ? c.emails : String(c.emails || '').split(/[,;\s]+/);
+        emails = emails.map((x) => String(x || '').trim()).filter((x) => EMAIL_RE.test(x));
+        const pairs = {
+          report_emails: JSON.stringify(emails),
+          report_enabled: (c.enabled === false || c.enabled === '0' || c.enabled === 0) ? '0' : '1',
+          report_mode: c.mode === 'daily' ? 'daily' : 'close',
+          report_time: /^\d{1,2}:\d{2}$/.test(String(c.time || '')) ? String(c.time) : '00:00'
+        };
+        for (const k of Object.keys(pairs)) {
+          await db.prepare('INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(k, pairs[k]).run();
+        }
+        return json({ ok: true, config: { emails: emails, enabled: pairs.report_enabled === '1', mode: pairs.report_mode, time: pairs.report_time } });
+      }
+      if (action === 'report.build') {
+        const shId = String(body.shift_id || '');
+        let sh = shId ? await db.prepare('SELECT * FROM shifts WHERE shift_id = ?').bind(shId).first() : null;
+        if (!sh) sh = await db.prepare("SELECT * FROM shifts WHERE branch_id = ? AND (closed_at IS NULL OR closed_at = '') ORDER BY opened_at DESC LIMIT 1").bind(Number(body.branch_id) || 1).first();
+        if (!sh) return json({ error: 'مفيش وردية مفتوحة للفرع ده' }, 404);
+        const liveShift = { shift_id: sh.shift_id, branch_id: sh.branch_id, opened_at: sh.opened_at, closed_at: sh.closed_at || cairoNow(), opening_cash: num(sh.opening_cash), expected_cash: num(sh.expected_cash), counted_cash: num(sh.counted_cash), note: sh.note || '' };
+        const rp = await prepareShiftReport(env, liveShift, url.origin);
+        if (!rp) return json({ error: 'تقرير الوردية متوقف من الإعدادات' }, 400);
+        if (body.send_email && rp.wantEmail) await emailReportNow(env, rp);
+        return json({ ok: true, report_id: rp.report_id, link: rp.link, email_state: rp.email_state, live: !sh.closed_at });
+      }
+      if (action === 'report.send') {
+        const rid = String(body.report_id || '');
+        const row = await db.prepare('SELECT * FROM shift_reports WHERE report_id = ?').bind(rid).first();
+        if (!row) return json({ error: 'التقرير مش موجود' }, 404);
+        const rp = pj(row.payload, null);
+        if (!rp) return json({ error: 'التقرير تالف' }, 500);
+        const cfg = await reportConfig(env);
+        if (!cfg.service) return json({ error: 'خدمة الإرسال مش متظبطة على السيرفر بعد' }, 400);
+        if (!cfg.emails.length) return json({ error: 'مفيش عنوان إيميل محفوظ' }, 400);
+        rp.cfg = cfg; rp.wantEmail = true;
+        const r = await emailReportNow(env, rp);
+        return json({ ok: !!(r && r.ok), email_state: (r && r.ok) ? 'sent' : 'failed', error: (r && r.error) || '', to: cfg.emails });
+      }
       return json({ ok: true, action, noop: true });
     }
 
@@ -543,12 +1127,15 @@ async function handle(req, env) {
 
 export default {
   async scheduled(event, env, ctx) {
-    const r = await runBackup(env);
-    console.log('scheduled backup', JSON.stringify(r));
+    const cron = String((event && event.cron) || '');
+    if (!cron || cron === '0 2 * * *') {
+      try { const r = await runBackup(env); console.log('scheduled backup', JSON.stringify(r)); } catch (e) { console.log('backup failed', String(e)); }
+    }
+    try { const n = await retryPendingEmails(env); if (n) console.log('shift reports emailed', n); } catch (e) { console.log('report retry failed', String(e)); }
   },
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     let res;
-    try { res = await handle(req, env); }
+    try { res = await handle(req, env, ctx); }
     catch (e) { res = json({ error: 'خطأ في السيرفر', detail: String((e && e.message) || e).slice(0, 200) }, 500); }
     const h = new Headers(res.headers);
     const c = corsFor(req, env);
