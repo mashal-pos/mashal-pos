@@ -117,11 +117,13 @@
       });
     },
     write: function (db) { return Promise.reject(new Error('write ممنوع في وضع API — استخدم op')); },
-    op: function (action, payload) {
+    op: function (action, payload, opts) {
       if (!CAPS[action]) return Promise.reject(new Error('العملية ' + action + ' مش مدعومة على السيرفر بعد'));
       // الـWorker بيقرأ حقول العملية على المستوى الأعلى: {action:'invoices.write', invoice:{...}}
       var body = { action: action };
       if (payload && typeof payload === 'object') { Object.keys(payload).forEach(function (k) { body[k] = payload[k]; }); }
+      // مفتاح منع التكرار: بيتبعت مع عناصر الطابور بس
+      if (opts && opts.idem) body.idem = String(opts.idem);
       return req('/api/op', { method: 'POST', body: body });
     },
     exportAll: function () { return req('/api/export'); },
@@ -135,7 +137,7 @@
     getAll: function () { return impl.getAll(); },
     getOne: function (c, i) { return impl.getOne(c, i); },
     write: function (db) { return impl.write(db); },
-    op: function (a, p) { return impl.op(a, p); },
+    op: function (a, p, o) { return impl.op(a, p, o); },
     login: function (u, p) { return impl.login(u, p); },
     logout: function () { return impl.logout(); },
     me: function () { return impl.me ? impl.me() : null; },

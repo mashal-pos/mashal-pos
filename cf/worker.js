@@ -621,6 +621,7 @@ async function ensurePurchaseTables(env) {
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS purchase_returns (return_id TEXT PRIMARY KEY, purchase_id TEXT, supplier_id TEXT, branch_id INTEGER, user_id TEXT, total REAL, lines_json TEXT, reason TEXT, created_at TEXT)').run();
     await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(invoice_date)').run();
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS stocktakes (stocktake_id TEXT PRIMARY KEY, branch_id INTEGER, status TEXT DEFAULT 'draft', note TEXT, lines_json TEXT, user_id TEXT, created_at TEXT, approved_at TEXT)").run();
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS op_keys (key TEXT PRIMARY KEY, action TEXT, user_id TEXT, created_at TEXT)").run();
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS narcotics (entry_id TEXT PRIMARY KEY, branch_id INTEGER, entry_date TEXT, item_code TEXT, batch_no TEXT, qty REAL, patient_name TEXT, patient_phone TEXT, doctor_name TEXT, rx_no TEXT, invoice_no TEXT, note TEXT, user_id TEXT, created_at TEXT)").run();
     try { await env.DB.prepare('ALTER TABLE stock ADD COLUMN cost_price REAL DEFAULT 0').run(); } catch (e) {}
   } catch (e) {}
@@ -673,6 +674,9 @@ async function writeStock(db, user, st) {
           .bind(id, code, br, batchOut, qty, cur ? cur.reserved : 0, expiry, shelf, drawer, now, costIn).run();
         return { status: 200, body: { ok: true, id: id, item_code: code, branch_id: br, batch_no: batchOut, qty: qty, before: beforeQty, merged: !!cur, shelf: shelf, drawer: drawer, cost_price: costIn === null ? (cur && cur.cost_price != null ? Number(cur.cost_price) : 0) : costIn } };
 }
+
+/* مفاتيح منع التكرار لعناصر الطابور الأوفلاين — مربوطة بالطلب نفسه */
+const IDEM = new WeakMap();
 
 async function handle(req, env, ctx) {
     const url = new URL(req.url);
@@ -937,6 +941,18 @@ async function handle(req, env, ctx) {
       if (!ok) return json({ error: 'مش مسموح لك بالعملية دي', action }, 403);
       const db = env.DB;
 
+      /* مفتاح منع التكرار: نفس عنصر الطابور ما يتنفذش مرتين مهما كان رقم الفاتورة جديد.
+         بنحجز المفتاح قبل التنفيذ، وبنثبّته لو نجح، وبنشيله لو السيرفر رجّع خطأ. */
+      const idem = String(body.idem || '').trim().slice(0, 80);
+      if (idem) {
+        try { await db.prepare("CREATE TABLE IF NOT EXISTS op_keys (key TEXT PRIMARY KEY, action TEXT, user_id TEXT, created_at TEXT)").run(); } catch (e) {}
+        const seen = await db.prepare('SELECT key FROM op_keys WHERE key = ?').bind(idem).first();
+        if (seen) return json({ ok: true, duplicate: true, idem: idem });
+        await db.prepare('INSERT OR IGNORE INTO op_keys (key,action,user_id,created_at) VALUES (?,?,?,?)')
+          .bind(idem, action, user.sub, new Date().toISOString()).run();
+        IDEM.set(req, idem);
+      }
+
       if (action === 'invoices.write') {
         const i = body.invoice;
         const br = user.role === 'manager' ? i.branch_id : user.branch;   // فرع المستخدم لغير المدير
@@ -1193,7 +1209,13 @@ async function handle(req, env, ctx) {
             if (counted !== before) {
               await db.prepare('UPDATE stock SET qty = ?, updated_at = ? WHERE id = ?').bind(counted, now, String(l.id)).run();
               adjusted++;
-              diffValue += (counted - before) * Number(row.cost_price || 0);
+              /* تكلفة التشغيلة → سعر شراء الصنف → سعر البيع (تقديري) — عشان القيمة ما تطلعش صفر */
+              let unitVal = Number(row.cost_price || 0);
+              if (!(unitVal > 0)) {
+                const it = await db.prepare('SELECT cost_price, sell_price FROM items WHERE item_code = ?').bind(String(row.item_code || '')).first();
+                if (it) { const pc = Number(it.cost_price || 0); unitVal = pc > 0 ? pc : Number(it.sell_price || 0); }
+              }
+              diffValue += (counted - before) * unitVal;
               l.system_qty = before;
               l.diff = +(counted - before).toFixed(4);
             } else {
@@ -1450,6 +1472,12 @@ export default {
     let res;
     try { res = await handle(req, env, ctx); }
     catch (e) { res = json({ error: 'خطأ في السيرفر', detail: String((e && e.message) || e).slice(0, 200) }, 500); }
+    const idemKey = IDEM.get(req);
+    if (idemKey) {
+      IDEM.delete(req);
+      /* العملية ما تمتش → المفتاح يتشال عشان المحاولة الجاية تعدي */
+      if (res.status >= 400) { try { await env.DB.prepare('DELETE FROM op_keys WHERE key = ?').bind(idemKey).run(); } catch (e) {} }
+    }
     const h = new Headers(res.headers);
     const c = corsFor(req, env);
     for (const k of Object.keys(c)) h.set(k, c[k]);

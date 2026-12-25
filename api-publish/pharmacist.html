@@ -50,7 +50,8 @@
     size: function () { return Off.queue().length; },
     enqueue: function (action, payload) {
       var q = Off.queue();
-      var item = { id: uid(), action: action, payload: payload, ts: nowISO(), tries: 0 };
+      /* idem: مفتاح ثابت لكل عنصر من لحظة إضافته — السيرفر بيرفض أي عنصر اتسجل بنفس المفتاح */
+      var item = { id: uid(), idem: 'I-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 10).toUpperCase(), action: action, payload: payload, ts: nowISO(), tries: 0 };
       q.push(item);
       writeJSON(OUTBOX_KEY, q);
       try { window.dispatchEvent(new CustomEvent('pos-outbox', { detail: { size: q.length } })); } catch (e) {}
@@ -96,7 +97,7 @@
       function step(i) {
         if (i >= q.length) return Promise.resolve();
         var item = q[i];
-        return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true })).then(function () {
+        return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true, idem: item.idem || item.id })).then(function () {
           Off.remove(item.id);
           done++;
         }).catch(function (e) {
@@ -108,7 +109,7 @@
             inv.invoice_no = Off.nextOfflineInvoiceNo(nb);
             Off.update(item.id, { payload: item.payload });
             Off.logConflict(item, { message: 'رقم ' + oldNo + ' كان مستخدم — اتحوّل لـ' + inv.invoice_no });
-            return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true })).then(function () {
+            return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true, idem: item.idem || item.id })).then(function () {
               Off.remove(item.id);
               done++;
             });
@@ -289,11 +290,13 @@
       });
     },
     write: function (db) { return Promise.reject(new Error('write ممنوع في وضع API — استخدم op')); },
-    op: function (action, payload) {
+    op: function (action, payload, opts) {
       if (!CAPS[action]) return Promise.reject(new Error('العملية ' + action + ' مش مدعومة على السيرفر بعد'));
       // الـWorker بيقرأ حقول العملية على المستوى الأعلى: {action:'invoices.write', invoice:{...}}
       var body = { action: action };
       if (payload && typeof payload === 'object') { Object.keys(payload).forEach(function (k) { body[k] = payload[k]; }); }
+      // مفتاح منع التكرار: بيتبعت مع عناصر الطابور بس
+      if (opts && opts.idem) body.idem = String(opts.idem);
       return req('/api/op', { method: 'POST', body: body });
     },
     exportAll: function () { return req('/api/export'); },
@@ -307,7 +310,7 @@
     getAll: function () { return impl.getAll(); },
     getOne: function (c, i) { return impl.getOne(c, i); },
     write: function (db) { return impl.write(db); },
-    op: function (a, p) { return impl.op(a, p); },
+    op: function (a, p, o) { return impl.op(a, p, o); },
     login: function (u, p) { return impl.login(u, p); },
     logout: function () { return impl.logout(); },
     me: function () { return impl.me ? impl.me() : null; },
@@ -635,7 +638,7 @@
       var O = window.POSOffline;
       /* رفع من الطابور: ممنوع يرجع للطابور تاني — لازم يحاول يبعت فعلًا */
       if (opts && opts.fromQueue) {
-        return DA.op(action, payload).then(function (r) {
+        return DA.op(action, payload, { idem: opts.idem }).then(function (r) {
           applyLocal(action, payload);
           return r;
         });

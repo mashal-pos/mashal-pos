@@ -81,16 +81,36 @@
     return lines;
   }
 
+  /* سعر تقدير الوحدة: تكلفة التشغيلة → سعر شراء الصنف → سعر البيع (تقديري) */
+  function unitValue(line, cost, byCode, tally) {
+    var v = num(cost[line.id]);
+    if (v > 0) return v;
+    var it = byCode[line.item_code];
+    if (it) {
+      var pc = num(it.cost_price);
+      if (pc > 0) { tally.cost++; return pc; }
+      var sp = num(it.sell_price);
+      if (sp > 0) { tally.sell++; return sp; }
+    }
+    tally.none++;
+    return 0;
+  }
+
   function summary() {
     var lines = collect(), n = 0, val = 0;
-    var cost = {};
+    var cost = {}, byCode = {}, tally = { cost: 0, sell: 0, none: 0 };
     (db().stock || []).forEach(function (s) { cost[s.id] = num(s.cost_price); });
+    (db().items || []).forEach(function (i) { byCode[i.item_code] = i; });
     lines.forEach(function (l) {
       var d = num(l.counted_qty) - num(l.system_qty);
-      if (Math.abs(d) > 1e-9) { n++; val += d * (cost[l.id] || 0); }
+      if (Math.abs(d) > 1e-9) { n++; val += d * unitValue(l, cost, byCode, tally); }
     });
+    var note = '';
+    if (tally.sell) note += ' — تقديرية: ' + tally.sell + ' صنف على سعر البيع';
+    if (tally.cost) note += (note ? ' · ' : ' — ') + tally.cost + ' صنف على سعر شراء الصنف';
+    if (tally.none) note += (note ? ' · ' : ' — ') + tally.none + ' صنف من غير سعر';
     var el = $('posStSummary');
-    if (el) el.textContent = 'فروق: ' + n + ' صنف — قيمة الفرق: ' + money(val) + ' ج.م';
+    if (el) el.textContent = 'فروق: ' + n + ' صنف — قيمة الفرق: ' + money(val) + ' ج.م' + note;
     [].slice.call(document.querySelectorAll('[data-stdiff]')).forEach(function (cell) {
       var i = cell.getAttribute('data-stdiff');
       var inp = document.querySelector('[data-stcount="' + i + '"]');

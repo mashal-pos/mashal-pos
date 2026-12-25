@@ -45,7 +45,8 @@
     size: function () { return Off.queue().length; },
     enqueue: function (action, payload) {
       var q = Off.queue();
-      var item = { id: uid(), action: action, payload: payload, ts: nowISO(), tries: 0 };
+      /* idem: مفتاح ثابت لكل عنصر من لحظة إضافته — السيرفر بيرفض أي عنصر اتسجل بنفس المفتاح */
+      var item = { id: uid(), idem: 'I-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 10).toUpperCase(), action: action, payload: payload, ts: nowISO(), tries: 0 };
       q.push(item);
       writeJSON(OUTBOX_KEY, q);
       try { window.dispatchEvent(new CustomEvent('pos-outbox', { detail: { size: q.length } })); } catch (e) {}
@@ -91,7 +92,7 @@
       function step(i) {
         if (i >= q.length) return Promise.resolve();
         var item = q[i];
-        return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true })).then(function () {
+        return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true, idem: item.idem || item.id })).then(function () {
           Off.remove(item.id);
           done++;
         }).catch(function (e) {
@@ -103,7 +104,7 @@
             inv.invoice_no = Off.nextOfflineInvoiceNo(nb);
             Off.update(item.id, { payload: item.payload });
             Off.logConflict(item, { message: 'رقم ' + oldNo + ' كان مستخدم — اتحوّل لـ' + inv.invoice_no });
-            return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true })).then(function () {
+            return Promise.resolve(S.op(item.action, item.payload, { fromQueue: true, idem: item.idem || item.id })).then(function () {
               Off.remove(item.id);
               done++;
             });

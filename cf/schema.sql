@@ -117,3 +117,6 @@ CREATE TABLE IF NOT EXISTS purchase_returns (
   return_id TEXT PRIMARY KEY, purchase_id TEXT, supplier_id TEXT, branch_id INTEGER,
   user_id TEXT, total REAL, lines_json TEXT, reason TEXT, created_at TEXT
 );
+
+-- مفاتيح منع تكرار عناصر الطابور الأوفلاين
+CREATE TABLE IF NOT EXISTS op_keys (key TEXT PRIMARY KEY, action TEXT, user_id TEXT, created_at TEXT);

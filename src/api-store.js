@@ -314,7 +314,7 @@
       var O = window.POSOffline;
       /* رفع من الطابور: ممنوع يرجع للطابور تاني — لازم يحاول يبعت فعلًا */
       if (opts && opts.fromQueue) {
-        return DA.op(action, payload).then(function (r) {
+        return DA.op(action, payload, { idem: opts.idem }).then(function (r) {
           applyLocal(action, payload);
           return r;
         });
