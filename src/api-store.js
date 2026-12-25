@@ -40,6 +40,9 @@
       staff: view.staff.slice(),
       meta: view.meta || {},
       customers: (view.customers || []).slice(),
+      suppliers: (view.suppliers || []).slice(),
+      purchases: (view.purchases || []).slice(),
+      purchase_returns: (view.purchase_returns || []).slice(),
       // توافق مع الشاشات اللي بتقرأ الحقول مسطحة (الصيدلي/الكاشير)
       users: (view.staff || []).slice(),
       locked: (view.meta && view.meta.locked) || { 1: false, 2: false },
