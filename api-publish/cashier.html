@@ -89,6 +89,10 @@
       var S = store || window.Store;
       if (Off.flushing || !S || !S.op) return Promise.resolve({ done: 0 });
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve({ done: 0, offline: true });
+      /* مفيش جلسة → ما نرفعش باسم مجهول؛ نستنى الدخول */
+      var tk = '';
+      try { tk = localStorage.getItem('mashal_api_token') || ''; } catch (e) {}
+      if (!tk) return Promise.resolve({ done: 0, noAuth: true });
       var q = Off.queue();
       if (!q.length) return Promise.resolve({ done: 0 });
       Off.flushing = true;
@@ -638,6 +642,16 @@
       var O = window.POSOffline;
       /* رفع من الطابور: ممنوع يرجع للطابور تاني — لازم يحاول يبعت فعلًا */
       if (opts && opts.fromQueue) {
+        /* الرفع بتوكن الجلسة الحالية: منعملش العملية باسم مستخدم قديم من وقت الإضافة */
+        try {
+          if (payload && payload.invoice) {
+            delete payload.invoice.user_id;
+            var raw = String(payload.invoice.invoice_no || '').trim().toUpperCase();
+            var mm = /^F-(\d+)$/.exec(raw);
+            if (mm && mm[1].length <= 6) payload.invoice.invoice_no = 'F-' + mm[1].padStart(6, '0');
+            else if (raw) payload.invoice.invoice_no = raw;
+          }
+        } catch (e) {}
         return DA.op(action, payload, { idem: opts.idem }).then(function (r) {
           applyLocal(action, payload);
           return r;

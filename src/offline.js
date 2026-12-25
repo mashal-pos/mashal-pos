@@ -84,6 +84,10 @@
       var S = store || window.Store;
       if (Off.flushing || !S || !S.op) return Promise.resolve({ done: 0 });
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve({ done: 0, offline: true });
+      /* مفيش جلسة → ما نرفعش باسم مجهول؛ نستنى الدخول */
+      var tk = '';
+      try { tk = localStorage.getItem('mashal_api_token') || ''; } catch (e) {}
+      if (!tk) return Promise.resolve({ done: 0, noAuth: true });
       var q = Off.queue();
       if (!q.length) return Promise.resolve({ done: 0 });
       Off.flushing = true;

@@ -1148,6 +1148,13 @@ async function handle(req, env, ctx) {
 
       if (action === 'invoices.write') {
         const i = body.invoice;
+        /* صيغة موحّدة: F- + ٦ أرقام (أرقام الأوفلاين F-9xxxxxxx تفضل زي ما هي) */
+        const rawNo = String(i.invoice_no || '').trim().toUpperCase();
+        const mNo = /^F-(\d+)$/.exec(rawNo);
+        if (mNo && mNo[1].length <= 6) i.invoice_no = 'F-' + mNo[1].padStart(6, '0');
+        else i.invoice_no = rawNo;
+        /* الفاتورة بتتسجل باسم صاحب الجلسة الحالية — مش باسم محفوظ في الطابور */
+        i.user_id = user.sub;
         const br = user.role === 'manager' ? i.branch_id : user.branch;   // فرع المستخدم لغير المدير
         i.branch_id = br;
         /* إعدادات النظام: قفل الكاشير ومنع البيع بالسالب */

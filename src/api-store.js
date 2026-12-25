@@ -314,6 +314,16 @@
       var O = window.POSOffline;
       /* رفع من الطابور: ممنوع يرجع للطابور تاني — لازم يحاول يبعت فعلًا */
       if (opts && opts.fromQueue) {
+        /* الرفع بتوكن الجلسة الحالية: منعملش العملية باسم مستخدم قديم من وقت الإضافة */
+        try {
+          if (payload && payload.invoice) {
+            delete payload.invoice.user_id;
+            var raw = String(payload.invoice.invoice_no || '').trim().toUpperCase();
+            var mm = /^F-(\d+)$/.exec(raw);
+            if (mm && mm[1].length <= 6) payload.invoice.invoice_no = 'F-' + mm[1].padStart(6, '0');
+            else if (raw) payload.invoice.invoice_no = raw;
+          }
+        } catch (e) {}
         return DA.op(action, payload, { idem: opts.idem }).then(function (r) {
           applyLocal(action, payload);
           return r;
