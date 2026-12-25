@@ -592,6 +592,24 @@ async function retryPendingEmails(env) {
   return n;
 }
 
+let PW_TABLES_READY = false;
+async function ensurePwTables(env) {
+  if (PW_TABLES_READY) return true;
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS password_requests (request_id TEXT PRIMARY KEY, username TEXT, note TEXT, status TEXT DEFAULT \'pending\', created_at TEXT, ip TEXT, handled_by TEXT, handled_at TEXT)').run();
+  } catch (e) {}
+  PW_TABLES_READY = true;
+  return true;
+}
+function tempPassword() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  const buf = new Uint8Array(8);
+  crypto.getRandomValues(buf);
+  for (let i = 0; i < 8; i++) out += abc[buf[i] % abc.length];
+  return out;
+}
+
 let PURCHASE_TABLES_READY = false;
 async function ensurePurchaseTables(env) {
   if (PURCHASE_TABLES_READY) return true;
@@ -732,6 +750,23 @@ async function handle(req, env, ctx) {
       return new Response(renderReportHtml(rep0, { link: rep0.link || '' }), { status: 200, headers: htmlHeaders });
     }
 
+    /* طلب استرجاع كلمة سر — من شاشة الدخول، من غير تسجيل دخول */
+    if (path === '/api/password-request' && req.method === 'POST') {
+      const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+      const b = await req.clone().json().catch(() => ({}));
+      const uname = String(b.username || '').trim().toLowerCase();
+      if (!uname) return json({ error: 'اكتب اسم المستخدم' }, 400);
+      await ensurePwTables(env);
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS c FROM password_requests WHERE ip = ? AND created_at > ?")
+        .bind(ip, new Date(Date.now() - 3600 * 1000).toISOString()).first();
+      if (recent && Number(recent.c) >= 5) return json({ error: 'طلبات كتير من الشبكة دي — استنى شوية' }, 429);
+      const id = 'PW-' + Date.now().toString(36).toUpperCase();
+      await env.DB.prepare('INSERT INTO password_requests (request_id,username,note,status,created_at,ip) VALUES (?,?,?,?,?,?)')
+        .bind(id, uname, String(b.note || '').slice(0, 200), 'pending', new Date().toISOString(), ip).run();
+      await audit(env, null, 'password_request', uname, true, 0);
+      return json({ ok: true, request_id: id });
+    }
+
     const user = await verify((req.headers.get('authorization') || '').replace('Bearer ', ''), secret);
     if (!user) return json({ error: 'محتاج تسجيل دخول' }, 401);
     const sess = await env.DB.prepare('SELECT revoked FROM sessions WHERE jti = ?').bind(String(user.jti || '')).first();
@@ -756,6 +791,40 @@ async function handle(req, env, ctx) {
       if (user.role !== 'manager') return json({ error: 'للمدير فقط' }, 403);
       const cfg = await reportConfig(env);
       return json({ config: { emails: cfg.emails, enabled: cfg.enabled, mode: cfg.mode, time: cfg.time }, service: cfg.service, from: cfg.from });
+    }
+
+    /* طلبات استرجاع كلمة السر — للمدير */
+    if (path === '/api/password-requests' && req.method === 'GET') {
+      if (user.role !== 'manager') return json({ error: 'للمدير فقط' }, 403);
+      await ensurePwTables(env);
+      const rows = ((await env.DB.prepare("SELECT * FROM password_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 50").all()) || {}).results || [];
+      return json({ count: rows.length, requests: rows });
+    }
+    if (path === '/api/password-reset' && req.method === 'POST') {
+      if (user.role !== 'manager') return json({ error: 'للمدير فقط' }, 403);
+      await ensurePwTables(env);
+      const b = await req.clone().json().catch(() => ({}));
+      const rid = String(b.request_id || '');
+      let uname = String(b.username || '').trim().toLowerCase();
+      let row = null;
+      if (rid) {
+        row = await env.DB.prepare('SELECT * FROM password_requests WHERE request_id = ?').bind(rid).first();
+        if (!row) return json({ error: 'الطلب مش موجود' }, 404);
+        uname = String(row.username || '').toLowerCase();
+      }
+      if (!uname) return json({ error: 'محتاج اسم المستخدم أو رقم الطلب' }, 400);
+      const staff = await env.DB.prepare('SELECT * FROM staff WHERE username = ? AND active = 1').bind(uname).first();
+      if (!staff) return json({ error: 'مفيش حساب بالاسم ده' }, 404);
+      const tmp = tempPassword();
+      const h = await hashPass(tmp);
+      await env.DB.prepare('UPDATE staff SET pass_hash = ?, failed_count = 0, locked_until = NULL WHERE user_id = ?').bind(h.salt + ':' + h.hash, staff.user_id).run();
+      await env.DB.prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ?').bind(staff.user_id).run();
+      if (row) {
+        await env.DB.prepare("UPDATE password_requests SET status = 'done', handled_by = ?, handled_at = ? WHERE request_id = ?")
+          .bind(user.sub, new Date().toISOString(), row.request_id).run();
+      }
+      await audit(env, user, 'password_reset', uname, true, staff.branch_id || 0);
+      return json({ ok: true, username: uname, name: staff.name, temp_password: tmp, branch_id: staff.branch_id });
     }
 
     /* تسجيل الخروج — يلغي التوكن الحالي */

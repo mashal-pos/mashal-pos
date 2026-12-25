@@ -711,6 +711,7 @@
       '<p style="font-size:14px;color:#CBE0EE;">اكتب كلمة السر للدخول إلى برنامج الكاشير.</p>' +
       '<input class="f-input" id="authPass" type="password" placeholder="كلمة السر" style="width:260px;height:38px;text-align:center;margin-top:6px;" />' +
       '<button type="button" class="modal-btn" id="authBtn" style="min-width:170px;">دخول</button>' +
+      '<button type="button" id="posForgotPw" style="background:none;border:0;color:#F5DF9D;font-size:12.5px;font-weight:800;text-decoration:underline;cursor:pointer;margin-top:4px;">نسيت كلمة السر؟</button>' +
       '<div id="authErr" style="color:#FFB4B4;font-size:12.5px;font-weight:700;min-height:18px;"></div>';
     document.getElementById('authBtn').onclick = tryLogin;
     document.getElementById('authPass').addEventListener('keydown', function (e) { if (e.key === 'Enter') tryLogin(); });
