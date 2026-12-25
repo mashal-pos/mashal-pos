@@ -80,11 +80,8 @@
     if (btn && shown !== want) {
       try { btn.click(); } catch (e) {}
     }
-    if (btn) {
-      btn.style.pointerEvents = 'none';
-      btn.style.opacity = '.6';
-      btn.title = 'الفرع بيتحدد من شاشة الدخول — اقفل وادخل تاني لو عايز تغيّره';
-    }
+    /* الزرار شغال: src/branchswitch.js بيبدّل الفرع فعلاً من غير خروج */
+    if (btn) { btn.style.pointerEvents = 'auto'; btn.style.opacity = '1'; btn.title = 'بدّل الفرع من غير خروج'; }
   }
 
   /* ---------- قبل الدخول: مفيش أرقام مخزون من نسخة محفوظة ----------

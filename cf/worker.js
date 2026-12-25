@@ -838,6 +838,27 @@ async function handle(req, env, ctx) {
       return json({ ok: true });
     }
 
+    /* تبديل الفرع من غير خروج — توكن جديد لنفس الحساب على الفرع التاني */
+    if (path === '/api/switch-branch' && req.method === 'POST') {
+      let sb = {};
+      try { sb = await req.json(); } catch (e) { sb = {}; }
+      const to = Number(sb.branch_id);
+      const from = Number(user.branch) || 0;
+      if (to !== 1 && to !== 2) return json({ error: 'الفرع غير معروف' }, 400);
+      if (to === from) return json({ ok: true, same: true, branch_id: to, branch_name: (BRANCH_NAMES[to] || ('فرع ' + to)) });
+      const openShift = await env.DB.prepare("SELECT shift_id FROM shifts WHERE branch_id = ? AND (closed_at IS NULL OR closed_at = '') ORDER BY opened_at DESC LIMIT 1").bind(from).first();
+      if (openShift) return json({ error: 'في وردية مفتوحة على الفرع الحالي — اقفلها الأول وبعدين بدّل الفرع', need_close: true, shift_id: openShift.shift_id }, 409);
+      const nMs = Date.now();
+      const jti = 'J-' + nMs.toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 10);
+      const exp = nMs + 12 * 3600 * 1000;
+      const token = await sign({ sub: user.sub, name: user.name, role: user.role, branch: to, jti, exp }, secret);
+      await env.DB.prepare('INSERT INTO sessions (jti,user_id,created_at,expires_at,revoked) VALUES (?,?,?,?,0)')
+        .bind(jti, user.sub, new Date(nMs).toISOString(), new Date(exp).toISOString()).run();
+      if (user.jti) await env.DB.prepare('UPDATE sessions SET revoked = 1 WHERE jti = ?').bind(String(user.jti)).run();
+      await audit(env, user, 'switch_branch', 'من فرع ' + from + ' إلى فرع ' + to, true, to);
+      return json({ ok: true, token, branch_id: to, branch_name: (BRANCH_NAMES[to] || ('فرع ' + to)), user: { id: user.sub, name: user.name, role: user.role, branch_id: to }, expires_at: new Date(exp).toISOString() });
+    }
+
     /* تغيير كلمة السر — يلغي كل الجلسات القديمة */
     if (path === '/api/password' && req.method === 'POST') {
       const b = await req.json();
