@@ -1186,7 +1186,11 @@ async function handle(req, env, ctx) {
         const existing = await db.prepare('SELECT invoice_no, total, lines_json FROM invoices WHERE invoice_no = ?').bind(String(i.invoice_no)).first();
         if (existing && body.allow_overwrite !== true && (Number(existing.total) !== Number(i.total) || String(existing.lines_json || '') !== JSON.stringify(i.lines || []))) {
           await audit(env, user, action, 'مرفوض: رقم الفاتورة ' + i.invoice_no + ' مستخدم بالفعل', false, br);
-          return json({ error: 'رقم الفاتورة ' + i.invoice_no + ' مستخدم بالفعل — اتطلب رقم جديد من السيرفر', exists: true, invoice_no: i.invoice_no }, 409);
+          /* نقترح أول رقم فاضي فعلًا: أكبر من العدّاد وأكبر من أي رقم مستخدم */
+          const curSeq = await db.prepare("SELECT v FROM meta WHERE k = 'next_inv_seq'").first();
+          const maxRow = await db.prepare("SELECT MAX(CAST(substr(invoice_no, 3) AS INTEGER)) AS m FROM invoices WHERE invoice_no LIKE 'F-%'").first();
+          const suggested = Math.max(Number(curSeq ? curSeq.v : 0) || 0, Number(maxRow ? maxRow.m : 0) || 0) + 1;
+          return json({ error: 'رقم الفاتورة ' + i.invoice_no + ' مستخدم بالفعل — اتطلب رقم جديد من السيرفر', exists: true, invoice_no: i.invoice_no, next_inv_seq: suggested }, 409);
         }
         /* الضريبة: مستخرجة من السعر (شامل) — الإجمالي اللي بيدفعه العميل زي ما هو */
         await ensureTaxColumns(env);
@@ -1367,6 +1371,17 @@ async function handle(req, env, ctx) {
       }
 
       if (action === 'narcotics.write') {
+        /* سطر الدفتر لازم يبقى مربوط بفاتورة مسجلة فعلًا على نفس الفرع */
+        const nxInvs = {};
+        for (const e0 of ((body.narcotic && body.narcotic.entries) || [])) {
+          const no = String(e0 && e0.invoice_no || '').trim();
+          if (!no) return json({ error: 'سطر دفتر المخدرات لازم رقم فاتورة' }, 400);
+          if (nxInvs[no] === undefined) {
+            const hit = await db.prepare('SELECT invoice_no FROM invoices WHERE invoice_no = ?').bind(no).first();
+            nxInvs[no] = !!hit;
+          }
+          if (!nxInvs[no]) return json({ error: 'الفاتورة ' + no + ' مش مسجلة — الدفتر ما يتكتبش قبل الفاتورة', invoice_no: no }, 409);
+        }
         await ensurePurchaseTables(env);
         const n = body.narcotic || {};
         const entries = Array.isArray(n.entries) ? n.entries : [n];

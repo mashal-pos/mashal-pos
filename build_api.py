@@ -53,7 +53,8 @@ DROP_SIGNATURES = {
     'src/accounts.js': 'posAccCard',
     'src/rxview.js': 'posRxCard',
 }
-MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
+MANAGER_EXTRA = ('<script>\n' + rd('src/mobilefix.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/auditlog.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/cashierpass.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/password.js') + '\n</script>\n'
@@ -160,7 +161,8 @@ def build(src_html, dst_html):
     if dst_html == 'pharmacist.html':
         html = html.replace('</head>', '<script>\n' + rd('src/pharmacist-rules.js') + '\n</script>\n</head>', 1)
     if dst_html == 'cashier.html':
-        html = html.replace('</head>', '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n'
+        html = html.replace('</head>', '<script>\n' + rd('src/mobilefix.js') + '\n</script>\n'
+                            + '<script>\n' + rd('src/branchlogin.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/cashier-rules.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/drugcheck.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/shifts.js') + '\n</script>\n'

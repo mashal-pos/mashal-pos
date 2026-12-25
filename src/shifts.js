@@ -156,6 +156,12 @@
       el.dataset.posShiftTxt = html;
       el.innerHTML = html;
     }
+    /* التصميم بيكتب في الـspan رقم ثابت من القالب — بنحط العدّاد الحقيقي بعده */
+    var sp = document.getElementById('shiftInvCount');
+    if (sp) {
+      var real = String(sh ? cashSales(sh).count : 0);
+      if (sp.textContent !== real) sp.textContent = real;
+    }
   }
   function keepPharmName() {
     var el = $('shiftStatus');
@@ -168,6 +174,8 @@
   setTimeout(function () { keepPharmName(); tagStatus(); }, 1200);
   setTimeout(function () { keepPharmName(); tagStatus(); }, 3000);
   try { if (window.Store && Store.subscribe) Store.subscribe(tagStatus); } catch (e) {}
+  /* الـrender بتاع التصميم بيرجّع الرقم الثابت، فبنصحّحه بعد كل رسم */
+  setInterval(tagStatus, 1500);
 
   window.POSShiftUI = { open: openShiftUI, current: openShift };
 })();

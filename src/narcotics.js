@@ -66,15 +66,21 @@
     $('posNxBack').onclick = function () { ov.remove(); };
   }
 
-  function post(list, data) {
+  function invoiceNumbers(b) {
+    return (db().invoices || []).filter(function (i) { return Number(i.branch_id) === b; })
+      .map(function (i) { return String(i.invoice_no || ''); });
+  }
+
+  /* بنستنى الفاتورة تتسجل فعلًا، وبعدين نكتب السطر برقمها الحقيقي.
+     لو الفاتورة ما اتسجلتش، الدفتر ما يتكتبش خالص. */
+  function post(list, data, invoiceNo) {
     var b = branch();
-    var inv = (db().invoices || []).filter(function (i) { return Number(i.branch_id) === b; })[0];
     var entries = list.map(function (x) {
       return {
         entry_id: 'NX-' + Date.now().toString(36).toUpperCase() + '-' + String(x.item_code) + '-' + Math.floor(Math.random() * 9999),
         item_code: x.item_code, qty: x.qty, branch_id: b,
         patient_name: data.patient_name, patient_phone: data.patient_phone, doctor_name: data.doctor_name, rx_no: data.rx_no,
-        invoice_no: inv ? inv.invoice_no : '', entry_date: new Date().toISOString().slice(0, 10)
+        invoice_no: invoiceNo || '', entry_date: new Date().toISOString().slice(0, 10)
       };
     });
     Store.op('narcotics.write', { narcotic: { branch_id: b, entries: entries } })
@@ -90,9 +96,25 @@
           var list = controlledInCart();
           if (list.length) {
             var self = this, args = arguments;
+            var before = invoiceNumbers(branch());
             ask(list, function (data) {
               o.apply(self, args);
-              setTimeout(function () { post(list, data); }, 1500);
+              /* ندوّر على رقم فاتورة جديد ظهر بعد الحفظ (مش رقم قديم من الكاش المحلي) */
+              var tries = 0;
+              var wait = setInterval(function () {
+                tries++;
+                var now = invoiceNumbers(branch());
+                var fresh = now.filter(function (n) { return n && before.indexOf(n) < 0; });
+                if (fresh.length) {
+                  clearInterval(wait);
+                  post(list, data, fresh[0]);
+                  return;
+                }
+                if (tries >= 14) {   /* ~7 ثواني */
+                  clearInterval(wait);
+                  toast('الفاتورة ما اتسجلتش — دفتر المخدرات ما اتسجلش', false);
+                }
+              }, 500);
             });
             return;
           }

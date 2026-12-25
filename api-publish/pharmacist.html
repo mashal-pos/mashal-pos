@@ -654,6 +654,17 @@
         return r;
       }).catch(function (e) {
         var status = e && e.status;
+        /* رقم فاتورة قديم من كاش محلي قديم: ناخد الرقم من السيرفر ونجرّب مرة واحدة */
+        if (action === 'invoices.write' && status === 409 && e.body && e.body.exists && e.body.next_inv_seq) {
+          var nxt = Number(e.body.next_inv_seq);
+          if (isFinite(nxt) && nxt > 0 && payload && payload.invoice) {
+            payload.invoice.invoice_no = 'F-' + String(nxt).padStart(6, '0');
+            return DA.op(action, payload).then(function (r2) {
+              applyLocal(action, payload);
+              return r2;
+            });
+          }
+        }
         /* فشل شبكة (مفيش status) → نحول أوفلاين ونكمّل في الطابور */
         if (!status && O) {
           StoreApi.offline = true;

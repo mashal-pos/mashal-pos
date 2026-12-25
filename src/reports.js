@@ -163,8 +163,9 @@
       });
       totals = [['عدد التشغيلات', st.length], ['قيمة المخزون بالتكلفة', money(val)]];
     }
-    var html = '<div class="perm-row" style="font-weight:900;margin-bottom:6px;">' +
-      totals.map(function (p) { return '<span>' + esc(p[0]) + ': ' + esc(p[1]) + '</span>'; }).join(' ') + '</div>';
+    /* الإحصاءات جريد مرن (٢×٢ على الموبايل) بدل سطر واحد بيتكسر */
+    var html = '<div class="pos-totals">' +
+      totals.map(function (p) { return '<div class="pos-tot"><span class="k">' + esc(p[0]) + '</span><span class="v">' + esc(p[1]) + '</span></div>'; }).join('') + '</div>';
     if (!rows.length) html += '<div class="row-meta">مفيش بيانات في الفترة دي.</div>';
     else html += '<div style="overflow-x:auto;"><table style="width:100%;font-size:11.5px;"><thead><tr>' +
       head.map(function (h) { return '<th align="right">' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
