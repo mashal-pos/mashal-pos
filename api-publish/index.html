@@ -1029,8 +1029,13 @@
       /* سطر إحصاءات التقارير (كان ٥ خانات في سطر واحد) */
       '.pos-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px 8px;margin:0 0 8px;font-weight:800;}',
       '.pos-totals .pos-tot{display:flex;align-items:baseline;justify-content:space-between;gap:8px;background:#f4f7fb;border:1px solid #e3e9f2;border-radius:9px;padding:7px 9px;font-size:12px;min-width:0;}',
-      '.pos-totals .pos-tot .k{color:#5b6b82;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.pos-totals .pos-tot .k{color:#5b6b82;font-weight:700;min-width:0;line-height:1.35;}',
       '.pos-totals .pos-tot .v{color:#091326;font-weight:900;direction:ltr;white-space:nowrap;}',
+      /* شريط تابات التقارير: يلف بدل ما يتقطع */
+      '#posRepTabs{flex-wrap:wrap;row-gap:6px;}',
+      '#posRepTabs .chip{flex:0 0 auto;}',
+      /* هيدر لوحة الأصناف في الكاشير: يتلف بدل ما يتداخل مع الجدول */
+      '.items-panel-header{flex-wrap:wrap;row-gap:6px;}',
       /* الشاشات الصغيرة */
       '@media (max-width:480px){',
       '  .app-header{padding-left:10px;padding-right:10px;}',
@@ -2759,6 +2764,17 @@
     return 0;
   }
 
+  /* على الموبايل الجدول بيتزق بدل ما يتعصر — سكرول أفقي بعرض أدنى */
+  function tableCss() {
+    if (document.getElementById('posStTableCss')) return;
+    var st = document.createElement('style');
+    st.id = 'posStTableCss';
+    st.textContent = '#posStBody{overflow-x:auto;}'
+      + '@media (max-width:480px){#posStBody table{font-size:11px;} #posStBody th,#posStBody td{padding:4px 3px;}'
+      + ' #posStBody input[data-stcount]{width:74px !important;}}';
+    document.head.appendChild(st);
+  }
+
   function summary() {
     var lines = collect(), n = 0, val = 0;
     var cost = {}, byCode = {}, tally = { cost: 0, sell: 0, none: 0 };
@@ -2808,6 +2824,7 @@
   function render() {
     var body = $('posStBody');
     if (!body) return;
+    tableCss();
     body.innerHTML = bodyHTML();
     var b = $('posStBranch'); if (b) b.onchange = function () { branchSel = Number(b.value) || 1; render(); };
     var f = $('posStFilter');
@@ -6361,8 +6378,9 @@ window.__FIREBASE_CONFIG__ = {
       });
       totals = [['عدد التشغيلات', st.length], ['قيمة المخزون بالتكلفة', money(val)]];
     }
-    var html = '<div class="perm-row" style="font-weight:900;margin-bottom:6px;">' +
-      totals.map(function (p) { return '<span>' + esc(p[0]) + ': ' + esc(p[1]) + '</span>'; }).join(' ') + '</div>';
+    /* الإحصاءات جريد مرن (٢×٢ على الموبايل) بدل سطر واحد بيتكسر */
+    var html = '<div class="pos-totals">' +
+      totals.map(function (p) { return '<div class="pos-tot"><span class="k">' + esc(p[0]) + '</span><span class="v">' + esc(p[1]) + '</span></div>'; }).join('') + '</div>';
     if (!rows.length) html += '<div class="row-meta">مفيش بيانات في الفترة دي.</div>';
     else html += '<div style="overflow-x:auto;"><table style="width:100%;font-size:11.5px;"><thead><tr>' +
       head.map(function (h) { return '<th align="right">' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +

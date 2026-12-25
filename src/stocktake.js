@@ -96,6 +96,17 @@
     return 0;
   }
 
+  /* على الموبايل الجدول بيتزق بدل ما يتعصر — سكرول أفقي بعرض أدنى */
+  function tableCss() {
+    if (document.getElementById('posStTableCss')) return;
+    var st = document.createElement('style');
+    st.id = 'posStTableCss';
+    st.textContent = '#posStBody{overflow-x:auto;}'
+      + '@media (max-width:480px){#posStBody table{font-size:11px;} #posStBody th,#posStBody td{padding:4px 3px;}'
+      + ' #posStBody input[data-stcount]{width:74px !important;}}';
+    document.head.appendChild(st);
+  }
+
   function summary() {
     var lines = collect(), n = 0, val = 0;
     var cost = {}, byCode = {}, tally = { cost: 0, sell: 0, none: 0 };
@@ -145,6 +156,7 @@
   function render() {
     var body = $('posStBody');
     if (!body) return;
+    tableCss();
     body.innerHTML = bodyHTML();
     var b = $('posStBranch'); if (b) b.onchange = function () { branchSel = Number(b.value) || 1; render(); };
     var f = $('posStFilter');

@@ -1930,8 +1930,13 @@
       /* سطر إحصاءات التقارير (كان ٥ خانات في سطر واحد) */
       '.pos-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px 8px;margin:0 0 8px;font-weight:800;}',
       '.pos-totals .pos-tot{display:flex;align-items:baseline;justify-content:space-between;gap:8px;background:#f4f7fb;border:1px solid #e3e9f2;border-radius:9px;padding:7px 9px;font-size:12px;min-width:0;}',
-      '.pos-totals .pos-tot .k{color:#5b6b82;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.pos-totals .pos-tot .k{color:#5b6b82;font-weight:700;min-width:0;line-height:1.35;}',
       '.pos-totals .pos-tot .v{color:#091326;font-weight:900;direction:ltr;white-space:nowrap;}',
+      /* شريط تابات التقارير: يلف بدل ما يتقطع */
+      '#posRepTabs{flex-wrap:wrap;row-gap:6px;}',
+      '#posRepTabs .chip{flex:0 0 auto;}',
+      /* هيدر لوحة الأصناف في الكاشير: يتلف بدل ما يتداخل مع الجدول */
+      '.items-panel-header{flex-wrap:wrap;row-gap:6px;}',
       /* الشاشات الصغيرة */
       '@media (max-width:480px){',
       '  .app-header{padding-left:10px;padding-right:10px;}',
