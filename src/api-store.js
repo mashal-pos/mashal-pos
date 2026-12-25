@@ -340,6 +340,10 @@
         return r;
       }).catch(function (e) {
         var status = e && e.status;
+        /* نفس البيع اتسجل قبل كده برقم تاني: نعتبره نجح ونشيله من الطابور */
+        if (action === 'invoices.write' && status === 409 && e.body && e.body.duplicate_sale) {
+          return { ok: true, duplicate: true, invoice_no: e.body.invoice_no };
+        }
         /* رقم فاتورة قديم من كاش محلي قديم: ناخد الرقم من السيرفر ونجرّب مرة واحدة */
         if (action === 'invoices.write' && status === 409 && e.body && e.body.exists && e.body.next_inv_seq) {
           var nxt = Number(e.body.next_inv_seq);

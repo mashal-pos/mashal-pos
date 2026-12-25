@@ -1189,6 +1189,29 @@ async function handle(req, env, ctx) {
             }
           }
         }
+        /* منع نفس البيع برقم جديد: نفس الفرع + نفس الأصناف والكميات والأسعار + نفس الوقت ±٦٠ ثانية */
+        const lineKey = (arr) => (Array.isArray(arr) ? arr : []).map((l) => [
+          String(l && l.item_code || ''),
+          Number(l && l.qty || 0),
+          Number(l && (l.price != null ? l.price : (l.sell_price != null ? l.sell_price : (l.unit_price || 0)))) || 0
+        ].join(':')).sort().join('|');
+        const myKey = lineKey(i.lines);
+        if (myKey) {
+          const tNew = Date.parse(i.created_at || '') || Date.now();
+          const winFrom = new Date(tNew - 60000).toISOString();
+          const winTo = new Date(tNew + 60000).toISOString();
+          const near = await db.prepare('SELECT invoice_no, created_at, lines_json FROM invoices WHERE branch_id = ? AND invoice_no <> ? AND created_at >= ? AND created_at <= ?')
+            .bind(br, String(i.invoice_no), winFrom, winTo).all();
+          for (const c of (near.results || [])) {
+            let cl = [];
+            try { cl = JSON.parse(c.lines_json || '[]'); } catch (e) { cl = []; }
+            if (lineKey(cl) === myKey) {
+              await audit(env, user, action, 'مرفوض: نفس البيع مسجل بالفعل في ' + c.invoice_no, false, br);
+              return json({ error: 'الفاتورة دي مسجلة قبل كده (نفس البيع) — مش هتتكرر', duplicate_sale: true, invoice_no: c.invoice_no }, 409);
+            }
+          }
+        }
+
         /* حماية من الدهس: ممنوع استبدال فاتورة موجودة بمحتوى مختلف */
         const existing = await db.prepare('SELECT invoice_no, total, lines_json FROM invoices WHERE invoice_no = ?').bind(String(i.invoice_no)).first();
         if (existing && body.allow_overwrite !== true && (Number(existing.total) !== Number(i.total) || String(existing.lines_json || '') !== JSON.stringify(i.lines || []))) {
