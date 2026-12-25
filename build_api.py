@@ -62,7 +62,8 @@ MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/posfix.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/shiftreport.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/purchases.js') + '\n</script>\n'
-                 + '<script>\n' + rd('src/pwreset.js') + '\n</script>\n')
+                 + '<script>\n' + rd('src/pwreset.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/stocktake.js') + '\n</script>\n')
 
 
 def strip_scripts(html, dst_html):
@@ -163,7 +164,8 @@ def build(src_html, dst_html):
                             + '<script>\n' + rd('src/drugcheck.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/shifts.js') + '\n</script>\n'
                             + '<script>\n' + rd('src/cashier-return.js') + '\n</script>\n'
-                            + '<script>\n' + rd('src/pwreset.js') + '\n</script>\n</head>', 1)
+                            + '<script>\n' + rd('src/pwreset.js') + '\n</script>\n'
+                            + '<script>\n' + rd('src/narcotics.js') + '\n</script>\n</head>', 1)
     # الفلاج لازم يبقى قبل أي سكربت
     head_extra = flags_for(dst_html) + OFFLINE + ADAPTER + STORE + API_LOGIN + API_LOGOUT + SWREG + manifest_link(dst_html)
     html = html.replace('<head>', '<head>\n' + head_extra, 1) if '<head>' in html else head_extra + html

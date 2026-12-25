@@ -67,6 +67,7 @@ const RULES = {
   'purchases.write': ['manager', 'storekeeper'],
   'purchases.return': ['manager', 'storekeeper'],
   'stocktakes.write': ['manager'],
+  'narcotics.write': ['manager', 'cashier', 'pharmacist'],
   'shifts.write': ['manager', 'cashier'],
   'notifications.write': ['manager', 'cashier', 'pharmacist', 'storekeeper'],
   'meta.write': ['manager'],
@@ -620,6 +621,7 @@ async function ensurePurchaseTables(env) {
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS purchase_returns (return_id TEXT PRIMARY KEY, purchase_id TEXT, supplier_id TEXT, branch_id INTEGER, user_id TEXT, total REAL, lines_json TEXT, reason TEXT, created_at TEXT)').run();
     await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(invoice_date)').run();
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS stocktakes (stocktake_id TEXT PRIMARY KEY, branch_id INTEGER, status TEXT DEFAULT 'draft', note TEXT, lines_json TEXT, user_id TEXT, created_at TEXT, approved_at TEXT)").run();
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS narcotics (entry_id TEXT PRIMARY KEY, branch_id INTEGER, entry_date TEXT, item_code TEXT, batch_no TEXT, qty REAL, patient_name TEXT, patient_phone TEXT, doctor_name TEXT, rx_no TEXT, invoice_no TEXT, note TEXT, user_id TEXT, created_at TEXT)").run();
     try { await env.DB.prepare('ALTER TABLE stock ADD COLUMN cost_price REAL DEFAULT 0').run(); } catch (e) {}
   } catch (e) {}
   PURCHASE_TABLES_READY = true;
@@ -883,6 +885,8 @@ async function handle(req, env, ctx) {
                                        : await q('SELECT * FROM purchase_returns ORDER BY created_at DESC LIMIT 200');
         data.stocktakes = branch ? await q('SELECT * FROM stocktakes WHERE branch_id = ? ORDER BY created_at DESC LIMIT 30', branch)
                                   : await q('SELECT * FROM stocktakes ORDER BY created_at DESC LIMIT 30');
+        data.narcotics = branch ? await q('SELECT * FROM narcotics WHERE branch_id = ? ORDER BY created_at DESC LIMIT 500', branch)
+                                : await q('SELECT * FROM narcotics ORDER BY created_at DESC LIMIT 500');
       }
       if (allowed(user.role, 'prescriptions.read')) {
         data.prescriptions = branch
@@ -1114,6 +1118,34 @@ async function handle(req, env, ctx) {
           .bind(sid, name, String(sp.phone || ''), String(sp.address || ''), String(sp.notes || ''), Number(sp.balance || 0), cur ? cur.created_at : now2, now2).run();
         await audit(env, user, 'suppliers.write', name, true, user.branch);
         return json({ ok: true, supplier_id: sid });
+      }
+
+      if (action === 'narcotics.write') {
+        await ensurePurchaseTables(env);
+        const n = body.narcotic || {};
+        const entries = Array.isArray(n.entries) ? n.entries : [n];
+        const br = user.role === 'manager' ? (n.branch_id || user.branch) : user.branch;
+        if (!entries.length) return json({ error: 'مفيش سطور' }, 400);
+        for (const e of entries) {
+          if (!e.item_code) return json({ error: 'سطر من غير صنف' }, 400);
+          if (!(Number(e.qty) > 0)) return json({ error: 'الكمية لازم تكون أكبر من صفر' }, 400);
+          if (!String(e.patient_name || '').trim()) return json({ error: 'اسم المريض إلزامي في دفتر المخدرات' }, 400);
+          if (!String(e.doctor_name || '').trim()) return json({ error: 'اسم الطبيب إلزامي في دفتر المخدرات' }, 400);
+        }
+        const stamp = new Date().toISOString();
+        let first = '';
+        for (const e of entries) {
+          const id = String(e.entry_id || ('NX-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase()));
+          if (!first) first = id;
+          const dup = await db.prepare('SELECT entry_id FROM narcotics WHERE entry_id = ?').bind(id).first();
+          if (dup) continue;
+          await db.prepare('INSERT INTO narcotics (entry_id,branch_id,entry_date,item_code,batch_no,qty,patient_name,patient_phone,doctor_name,rx_no,invoice_no,note,user_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            .bind(id, br, String(e.entry_date || stamp.slice(0, 10)), String(e.item_code), String(e.batch_no || ''), Number(e.qty),
+              String(e.patient_name || ''), String(e.patient_phone || ''), String(e.doctor_name || ''), String(e.rx_no || ''),
+              String(e.invoice_no || ''), String(e.note || ''), user.sub, stamp).run();
+        }
+        await audit(env, user, 'narcotics.write', first + ' x' + entries.length, true, br);
+        return json({ ok: true, entry_id: first, count: entries.length });
       }
 
       if (action === 'stocktakes.write') {
