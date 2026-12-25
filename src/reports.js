@@ -110,9 +110,14 @@
     }
     if (t === 'sales') {
       var inv = (d.invoices || []).filter(inRange);
+      var canDel = false;
+      try { canDel = !!(window.DA && DA.me && DA.me() && DA.me().role === 'manager'); } catch (e) {}
       head = ['التاريخ', 'الفاتورة', 'الفرع', 'الكاشير', 'الصافي', 'الخصم', 'الإجمالي', 'الدفع'];
+      if (canDel) head = head.concat(['حذف']);
       inv.forEach(function (i) {
-        rows.push([fmtDate(i.created_at), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي']);
+        var row = [fmtDate(i.created_at), i.invoice_no, i.branch_id, i.user_id || '', money(i.subtotal), money(i.discount), money(i.total), i.payment_method === 'credit' ? 'آجل' : 'نقدي'];
+        if (canDel) row.push('<button type="button" class="chip" data-delinv="' + esc(i.invoice_no) + '" style="color:#B42318;border-color:#E7B4B4;">حذف</button>');
+        rows.push(row);
       });
       var net = inv.reduce(function (a, i) { return a + num(i.total); }, 0);
       var disc = inv.reduce(function (a, i) { return a + num(i.discount); }, 0);
@@ -163,7 +168,7 @@
     if (!rows.length) html += '<div class="row-meta">مفيش بيانات في الفترة دي.</div>';
     else html += '<div style="overflow-x:auto;"><table style="width:100%;font-size:11.5px;"><thead><tr>' +
       head.map(function (h) { return '<th align="right">' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td style="white-space:nowrap;">' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td style="white-space:nowrap;">' + (/^<button /.test(String(c)) ? c : esc(c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
       '</tbody></table></div>';
     if (t === 'profit') {
       html += '<div class="row-meta" style="margin-top:6px;">الربح = المبيعات بعد الخصم − التكلفة، بعد خصم المرتجعات. التكلفة هي تكلفة وقت البيع لو محفوظة مع الفاتورة، وإلا سعر الشراء الحالي.</div>';
@@ -171,6 +176,28 @@
     html += '<button type="button" class="btn-main btn-green" id="posRepPrint" style="margin-top:8px;">طباعة التقرير A4</button>';
     $('posRepBody').innerHTML = html;
     $('posRepPrint').addEventListener('click', function () { printReport(head, rows, totals); });
+    [].slice.call($('posRepBody').querySelectorAll('[data-delinv]')).forEach(function (b) {
+      b.addEventListener('click', function () { askDelete(b.getAttribute('data-delinv')); });
+    });
+  }
+
+  /* حذف فاتورة — للمدير بس، بسبب إلزامي وتأكيد */
+  function askDelete(invoiceNo) {
+    var doIt = function (reason) {
+      var r = String(reason || '').trim();
+      if (!r) { alert('السبب إلزامي لحذف الفاتورة'); return; }
+      if (!confirm('تأكيد حذف الفاتورة ' + invoiceNo + '؟ الحذف بيتسجل في سجل العمليات.')) return;
+      Store.deleteDoc('invoices', invoiceNo).then(function () {
+        try { if (window.POSBridge && POSBridge.toast) POSBridge.toast('تم حذف الفاتورة ' + invoiceNo); } catch (e) {}
+        return Store.reload();
+      }).then(function () { build(); }).catch(function (e) {
+        alert('تعذر حذف الفاتورة: ' + ((e && e.message) || e));
+      });
+    };
+    if (typeof window.askReason === 'function') {
+      try { window.askReason('سبب حذف الفاتورة ' + invoiceNo, doIt); return; } catch (e) {}
+    }
+    doIt(prompt('سبب حذف الفاتورة ' + invoiceNo + ':') || '');
   }
 
   function printReport(head, rows, totals) {
