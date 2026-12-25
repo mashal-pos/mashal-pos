@@ -49,6 +49,7 @@
     return num(shift.opening_cash) + s.cash - s.returns;
   }
   var lastState = null;
+  function afterRender() { setTimeout(wireOpen, 0); }
   function render(force) {
     var box = $('posShiftBody'); if (!box) return;
     var d = db(), shift = openShift(), html = '';
@@ -57,7 +58,11 @@
     if (!force && st === lastState) return;
     lastState = st;
     if (!shift) {
-      html += '<div class="row-meta">مفيش وردية مفتوحة للفرع ده. لازم تفتح وردية الأول (من شاشة الوردية).</div>';
+      html += '<div class="row-meta">مفيش وردية مفتوحة للفرع ده. اكتب النقدية الافتتاحية وافتح وردية.</div>' +
+        '<div class="fld-label" style="margin-top:6px;">النقدية الافتتاحية (ج.م)</div>' +
+        '<input class="fld-input" id="posShiftOpenCash" type="number" step="any" value="0" />' +
+        '<div class="row-meta" id="posShiftOpenErr" style="color:#B42318;font-weight:800;min-height:16px;"></div>' +
+        '<button type="button" class="btn-main btn-green" id="posShiftOpen" style="margin-top:4px;">فتح وردية للفرع ده</button>';
     } else {
       var s = cashSales(shift), exp = expected(shift);
       html += '<div class="perm-row" style="font-weight:800;">وردية ' + esc(shift.shift_id) + ' — فتح ' + esc(shift.opened_at) +
@@ -87,6 +92,7 @@
         }).join('') + '</tbody></table>';
     }
     box.innerHTML = html;
+    afterRender();
     var cnt = $('posShiftCounted');
     if (cnt) {
       cnt.addEventListener('input', function () {
@@ -141,6 +147,29 @@
       render();
     }).catch(function (e) { toast('تعذر الإغلاق: ' + ((e && e.code) || 'خطأ'), false); });
   }
+  function wireOpen() {
+    var btn = $('posShiftOpen');
+    if (!btn || btn.__wired) return;
+    btn.__wired = true;
+    btn.onclick = function () {
+      var b = branchNow();
+      var cash = Number(($('posShiftOpenCash') || {}).value) || 0;
+      if (cash < 0) { var e0 = $('posShiftOpenErr'); if (e0) e0.textContent = 'النقدية الافتتاحية مش ممكن تكون بالسالب'; return; }
+      btn.disabled = true; btn.textContent = 'جارٍ الفتح…';
+      var id = 'SH-' + b + '-' + Date.now().toString(36).toUpperCase();
+      Store.op('shifts.write', { shift: { mode: 'open', shift_id: id, branch_id: b, opening_cash: cash } })
+        .then(function (r) { return Store.reload().then(function () { return r; }); })
+        .then(function (r) {
+          toast('تم فتح وردية ' + ((r && r.shift_id) || id) + ' — نقدية افتتاحية ' + money(cash) + ' ج.م');
+          lastState = null; render(true);
+        })
+        .catch(function (e) {
+          btn.disabled = false; btn.textContent = 'فتح وردية للفرع ده';
+          var box = $('posShiftOpenErr'); if (box) box.textContent = 'تعذر فتح الوردية: ' + ((e && e.message) || e);
+        });
+    };
+  }
+
   function mount() {
     var scr = $('scr-shifts'); if (!scr || $('posShiftCard')) return;
     var card = document.createElement('div');
