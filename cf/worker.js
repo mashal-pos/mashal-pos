@@ -396,18 +396,45 @@ async function handle(req, env) {
         if (!st.item_code) return json({ error: 'محتاج كود الصنف' }, 400);
         const br = user.role === 'manager' ? (st.branch_id || user.branch) : user.branch;
         const now = new Date().toISOString();
-        const id = st.id || (st.item_code + '__' + br + '__' + (st.batch_no || ''));
-        const cur = await db.prepare('SELECT * FROM stock WHERE id = ?').bind(id).first();
+        const code = String(st.item_code);
+        const batchIn = String(st.batch_no == null ? '' : st.batch_no).trim();
+        const expIn = String(st.expiry_date == null ? '' : st.expiry_date).trim();
+        let id = st.id ? String(st.id) : '';
+        let cur = id ? await db.prepare('SELECT * FROM stock WHERE id = ?').bind(id).first() : null;
+        /* ممنوع صف مخزون من غير تشغيلة: لازم ندمج مع تشغيلة موجودة أو نطلب رقم تشغيلة */
+        if (!cur) {
+          if (batchIn) {
+            const same = await db.prepare('SELECT * FROM stock WHERE item_code = ? AND branch_id = ? AND lower(trim(batch_no)) = lower(?)')
+              .bind(code, br, batchIn).first();
+            if (same) { cur = same; id = same.id; }
+            else id = code + '__' + br + '__' + batchIn;
+          } else {
+            const rows = ((await db.prepare('SELECT * FROM stock WHERE item_code = ? AND branch_id = ?').bind(code, br).all()) || {}).results || [];
+            let target = null;
+            if (rows.length === 1) target = rows[0];
+            else if (expIn) target = rows.filter(function (r) { return String(r.expiry_date || '').slice(0, 10) === expIn.slice(0, 10); })[0] || null;
+            if (target) { cur = target; id = target.id; }
+            else if (rows.length === 0) {
+              if (!expIn) return json({ error: 'محتاج رقم التشغيلة (batch_no) أو تاريخ انتهاء للدفعة الجديدة' }, 400);
+              id = code + '__' + br + '__' + ('EXP-' + expIn.slice(0, 10));
+            } else {
+              return json({ error: 'الصنف ده ليه أكتر من تشغيلة — لازم تحدد رقم التشغيلة' }, 400);
+            }
+          }
+        }
         let qty = cur ? Number(cur.qty) : 0;
         if (st.set_qty !== undefined && st.set_qty !== null && st.set_qty !== '') qty = Number(st.set_qty);
         else if (st.delta !== undefined && st.delta !== null && st.delta !== '') qty = qty + Number(st.delta);
         else if (st.qty !== undefined && st.qty !== null && st.qty !== '') qty = Number(st.qty);
         const shelf = st.shelf !== undefined ? st.shelf : (cur ? cur.shelf : '');
         const drawer = st.drawer !== undefined ? st.drawer : (cur ? cur.drawer : '');
-        const expiry = st.expiry_date !== undefined ? st.expiry_date : (cur ? cur.expiry_date : '');
-        await db.prepare('INSERT INTO stock (id,item_code,branch_id,batch_no,qty,reserved,expiry_date,shelf,drawer,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET qty=excluded.qty, shelf=excluded.shelf, drawer=excluded.drawer, expiry_date=excluded.expiry_date, updated_at=excluded.updated_at')
-          .bind(id, st.item_code, br, st.batch_no || '', qty, cur ? cur.reserved : 0, expiry, shelf, drawer, now).run();
-        return json({ ok: true, id: id, item_code: st.item_code, branch_id: br, qty: qty, before: cur ? cur.qty : null, shelf: shelf, drawer: drawer });
+        let expiry = st.expiry_date !== undefined ? st.expiry_date : (cur ? cur.expiry_date : '');
+        /* لو الصف القديم بلا صلاحية والجديد فيه صلاحية: نكمّلها (كانت بتفضل NULL) */
+        if ((expiry === null || expiry === '' || expiry === undefined) && expIn) expiry = expIn;
+        const batchOut = cur && cur.batch_no ? cur.batch_no : batchIn;
+        await db.prepare('INSERT INTO stock (id,item_code,branch_id,batch_no,qty,reserved,expiry_date,shelf,drawer,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET qty=excluded.qty, shelf=excluded.shelf, drawer=excluded.drawer, expiry_date=excluded.expiry_date, batch_no=excluded.batch_no, updated_at=excluded.updated_at')
+          .bind(id, code, br, batchOut, qty, cur ? cur.reserved : 0, expiry, shelf, drawer, now).run();
+        return json({ ok: true, id: id, item_code: code, branch_id: br, batch_no: batchOut, qty: qty, before: cur ? cur.qty : null, merged: !!cur, shelf: shelf, drawer: drawer });
       }
       if (action === 'shifts.write') {
         const sh = body.shift || {};

@@ -123,8 +123,10 @@
   function opFor(coll, doc, isDelete) {
     var op = function (a, p) { return StoreApi.op(a, p); };
     if (coll === 'items') return op('items.write', { item: doc, delete: !!isDelete });
+    /* ممنوع نبعت id مخترع: لو الصف مش جاي من السيرفر (مفيش _id) نسيبه فاضي
+       والسيرفر يدمج مع نفس التشغيلة — ده اللي كان بيعمل صف مخزون فاضي */
     if (coll === 'stock') return op('stock.write', { stock: {
-      id: idOf('stock', doc), item_code: doc.item_code, branch_id: doc.branch_id, batch_no: doc.batch_no,
+      id: doc._id || '', item_code: doc.item_code, branch_id: doc.branch_id, batch_no: doc.batch_no,
       set_qty: Number(doc.qty) || 0, shelf: doc.shelf, drawer: doc.drawer, expiry_date: doc.expiry_date
     } });
     if (coll === 'shifts') return op('shifts.write', { shift: doc.closed_at
