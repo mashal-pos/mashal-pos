@@ -66,6 +66,7 @@ const RULES = {
   'suppliers.write': ['manager', 'storekeeper'],
   'purchases.write': ['manager', 'storekeeper'],
   'purchases.return': ['manager', 'storekeeper'],
+  'stocktakes.write': ['manager'],
   'shifts.write': ['manager', 'cashier'],
   'notifications.write': ['manager', 'cashier', 'pharmacist', 'storekeeper'],
   'meta.write': ['manager'],
@@ -618,6 +619,7 @@ async function ensurePurchaseTables(env) {
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS purchases (purchase_id TEXT PRIMARY KEY, supplier_id TEXT, supplier_invoice_no TEXT, invoice_date TEXT, branch_id INTEGER, user_id TEXT, subtotal REAL, discount REAL, total REAL, lines_json TEXT, on_credit INTEGER DEFAULT 0, created_at TEXT)').run();
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS purchase_returns (return_id TEXT PRIMARY KEY, purchase_id TEXT, supplier_id TEXT, branch_id INTEGER, user_id TEXT, total REAL, lines_json TEXT, reason TEXT, created_at TEXT)').run();
     await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(invoice_date)').run();
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS stocktakes (stocktake_id TEXT PRIMARY KEY, branch_id INTEGER, status TEXT DEFAULT 'draft', note TEXT, lines_json TEXT, user_id TEXT, created_at TEXT, approved_at TEXT)").run();
     try { await env.DB.prepare('ALTER TABLE stock ADD COLUMN cost_price REAL DEFAULT 0').run(); } catch (e) {}
   } catch (e) {}
   PURCHASE_TABLES_READY = true;
@@ -879,6 +881,8 @@ async function handle(req, env, ctx) {
                                 : await q('SELECT * FROM purchases ORDER BY created_at DESC LIMIT 500');
         data.purchase_returns = branch ? await q('SELECT * FROM purchase_returns WHERE branch_id = ? ORDER BY created_at DESC LIMIT 200', branch)
                                        : await q('SELECT * FROM purchase_returns ORDER BY created_at DESC LIMIT 200');
+        data.stocktakes = branch ? await q('SELECT * FROM stocktakes WHERE branch_id = ? ORDER BY created_at DESC LIMIT 30', branch)
+                                  : await q('SELECT * FROM stocktakes ORDER BY created_at DESC LIMIT 30');
       }
       if (allowed(user.role, 'prescriptions.read')) {
         data.prescriptions = branch
@@ -1110,6 +1114,50 @@ async function handle(req, env, ctx) {
           .bind(sid, name, String(sp.phone || ''), String(sp.address || ''), String(sp.notes || ''), Number(sp.balance || 0), cur ? cur.created_at : now2, now2).run();
         await audit(env, user, 'suppliers.write', name, true, user.branch);
         return json({ ok: true, supplier_id: sid });
+      }
+
+      if (action === 'stocktakes.write') {
+        await ensurePurchaseTables(env);
+        if (user.role !== 'manager') return json({ error: 'الجرد للمدير فقط' }, 403);
+        const t = body.stocktake || {};
+        const br = Number(t.branch_id || user.branch) || 1;
+        const lines = Array.isArray(t.lines) ? t.lines : [];
+        const sid = String(t.stocktake_id || ('ST-' + Date.now().toString(36).toUpperCase()));
+        const approve = t.status === 'approved';
+        const dup = await db.prepare('SELECT * FROM stocktakes WHERE stocktake_id = ?').bind(sid).first();
+        if (dup && String(dup.status) === 'approved') return json({ ok: true, stocktake_id: sid, duplicate: true });
+        const now = new Date().toISOString();
+        let adjusted = 0, diffValue = 0;
+        if (approve) {
+          for (const l of lines) {
+            if (!l || !l.id) continue;
+            if (l.counted_qty === undefined || l.counted_qty === null || l.counted_qty === '') continue;
+            const row = await db.prepare('SELECT * FROM stock WHERE id = ? AND branch_id = ?').bind(String(l.id), br).first();
+            if (!row) continue;
+            const counted = Number(l.counted_qty);
+            const before = Number(row.qty || 0);
+            if (!isFinite(counted) || counted < 0) return json({ error: 'رصيد جرد غير صحيح للصنف ' + String(l.item_code || '') }, 400);
+            if (counted !== before) {
+              await db.prepare('UPDATE stock SET qty = ?, updated_at = ? WHERE id = ?').bind(counted, now, String(l.id)).run();
+              adjusted++;
+              diffValue += (counted - before) * Number(row.cost_price || 0);
+              l.system_qty = before;
+              l.diff = +(counted - before).toFixed(4);
+            } else {
+              l.system_qty = before;
+              l.diff = 0;
+            }
+          }
+        }
+        const payload = JSON.stringify(lines.map(function (l) { return { id: l.id, item_code: l.item_code, batch_no: l.batch_no, expiry_date: l.expiry_date, system_qty: l.system_qty, counted_qty: l.counted_qty, diff: l.diff }; }));
+        await db.prepare('INSERT INTO stocktakes (stocktake_id,branch_id,status,note,lines_json,user_id,created_at,approved_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(stocktake_id) DO UPDATE SET status=excluded.status, lines_json=excluded.lines_json, note=excluded.note, approved_at=excluded.approved_at')
+          .bind(sid, br, approve ? 'approved' : 'draft', String(t.note || ''), payload, user.sub, now, approve ? now : '').run();
+        if (approve) {
+          await audit(env, user, 'stocktakes.write', sid + ' adjusted=' + adjusted, true, br);
+          await db.prepare('INSERT OR REPLACE INTO notifications (id,title,reason,branch_id,user_id,created_at,type,read) VALUES (?,?,?,?,?,?,?,0)')
+            .bind('N-ST-' + sid, 'اعتماد جرد فرع ' + br + ' — ' + adjusted + ' صنف اتعدل', 'فرق بقيمة ' + diffValue.toFixed(2) + ' ج.م', br, user.sub, now, 'stocktake').run();
+        }
+        return json({ ok: true, stocktake_id: sid, adjusted: adjusted, diff_value: +diffValue.toFixed(2), approved: approve });
       }
 
       if (action === 'purchases.write') {

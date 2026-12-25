@@ -140,12 +140,28 @@
   /* زرار إضافي في نفس المكان اللي بيبان فيه حالة الوردية (لو موجود) */
   function tagStatus() {
     var el = $('shiftStatus');
-    if (!el || el.dataset.posShiftTag) return;
-    el.dataset.posShiftTag = '1';
+    if (!el) return;
     var sh = openShift();
     el.title = sh ? ('وردية مفتوحة: ' + sh.shift_id) : 'مفيش وردية مفتوحة — اضغط «الوردية» لفتحها';
+    /* النص كان ثابت «الوردية: مفتوحة» — بقى بيتغير مع الحالة الحقيقية والعدّاد من الوردية نفسها */
+    var txt = sh
+      ? ('الصيدلي: ' + (el.dataset.pharm || 'الكاشير') + ' • الوردية: مفتوحة (' + cashSales(sh).count + ' فاتورة)')
+      : ('الصيدلي: ' + (el.dataset.pharm || 'الكاشير') + ' • مفيش وردية مفتوحة — اضغط «الوردية» لفتحها');
+    if (el.dataset.posShiftTxt !== txt) {
+      el.dataset.posShiftTxt = txt;
+      el.textContent = txt;
+    }
   }
-  setTimeout(tagStatus, 1200); setTimeout(tagStatus, 3000);
+  function keepPharmName() {
+    var el = $('shiftStatus');
+    if (!el || el.dataset.pharm) return;
+    var t = (el.textContent || '');
+    var m = t.match(/الصيدلي:\s*([^•]+)/);
+    if (m && m[1]) el.dataset.pharm = m[1].trim();
+  }
+  keepPharmName();
+  setTimeout(function () { keepPharmName(); tagStatus(); }, 1200);
+  setTimeout(function () { keepPharmName(); tagStatus(); }, 3000);
   try { if (window.Store && Store.subscribe) Store.subscribe(tagStatus); } catch (e) {}
 
   window.POSShiftUI = { open: openShiftUI, current: openShift };
