@@ -946,15 +946,48 @@ async function handle(req, env, ctx) {
         return json({ ok: true });
       }
       if (action === 'returns.write') {
-        const r = body.ret;
+        const r = body.ret || {};
         r.branch_id = user.role === 'manager' ? r.branch_id : user.branch;   // فرع المستخدم لغير المدير
+        if (!r.invoice_no) return json({ error: 'محتاج رقم الفاتورة' }, 400);
+        if (!Array.isArray(r.lines) || !r.lines.length) return json({ error: 'مفيش أصناف في المرتجع' }, 400);
         const dup = await db.prepare('SELECT return_no FROM returns WHERE return_no = ?').bind(r.return_no).first();
         if (dup) return json({ ok: true, duplicate: true, return_no: r.return_no });   // idempotent: مابيرجعش الرصيد مرتين
-        await db.prepare('INSERT INTO returns (return_no,invoice_no,branch_id,lines_json,total,reason,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)')
-          .bind(r.return_no, r.invoice_no, r.branch_id, JSON.stringify(r.lines || []), r.total, r.reason, user.sub, new Date().toISOString()).run();
-        for (const l of (r.lines || [])) {
-          await db.prepare('UPDATE stock SET qty = qty + ? WHERE item_code = ? AND branch_id = ?').bind(l.qty, l.item_code, r.branch_id).run();
+        const inv = await db.prepare('SELECT * FROM invoices WHERE invoice_no = ?').bind(String(r.invoice_no)).first();
+        if (!inv) return json({ error: 'الفاتورة مش موجودة' }, 404);
+        if (user.role !== 'manager' && Number(inv.branch_id) !== Number(user.branch)) return json({ error: 'الفاتورة دي مش على فرعك' }, 403);
+        let sold = [];
+        try { sold = JSON.parse(inv.lines_json || '[]'); } catch (e) { sold = []; }
+        if (!Array.isArray(sold)) sold = [];
+        const prevRows = ((await db.prepare('SELECT lines_json FROM returns WHERE invoice_no = ?').bind(String(r.invoice_no)).all()) || {}).results || [];
+        const already = {};
+        prevRows.forEach(function (pr) {
+          try { (JSON.parse(pr.lines_json || '[]') || []).forEach(function (l) { already[String(l.item_code)] = (already[String(l.item_code)] || 0) + Number(l.qty || 0); }); } catch (e) {}
+        });
+        /* الحد الأقصى: الكمية اللي اتباعت في الفاتورة ناقص اللي اترجع قبل كده */
+        for (const l of r.lines) {
+          const q = Number(l.qty);
+          if (!(q > 0)) return json({ error: 'كمية المرتجع لازم تكون أكبر من صفر' }, 400);
+          const line = sold.filter(function (x) { return String(x.item_code) === String(l.item_code); })[0];
+          const max = line ? Number(line.qty || 0) : 0;
+          const used = already[String(l.item_code)] || 0;
+          if (q > max - used + 1e-9) {
+            return json({ error: 'الكمية أكبر من المتبقي في الفاتورة (' + Math.max(0, max - used) + ')', item_code: l.item_code, max: Math.max(0, max - used) }, 400);
+          }
         }
+        await db.prepare('INSERT INTO returns (return_no,invoice_no,branch_id,lines_json,total,reason,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)')
+          .bind(r.return_no, r.invoice_no, r.branch_id, JSON.stringify(r.lines || []), r.total, r.reason || '', user.sub, new Date().toISOString()).run();
+        /* الرصيد بيرجع لنفس التشغيلة اللي هتتباع بعد كده (الأقرب انتهاءً) — مش لكل الصفوف */
+        for (const l of (r.lines || [])) {
+          const row = await db.prepare("SELECT * FROM stock WHERE item_code = ? AND branch_id = ? ORDER BY (expiry_date IS NULL OR expiry_date = ''), expiry_date LIMIT 1")
+            .bind(String(l.item_code), r.branch_id).first();
+          if (row) {
+            await db.prepare('UPDATE stock SET qty = COALESCE(qty,0) + ? WHERE id = ?').bind(Number(l.qty), row.id).run();
+          } else {
+            await db.prepare('INSERT INTO stock (id,item_code,branch_id,batch_no,qty,reserved,expiry_date) VALUES (?,?,?,?,?,0,?)')
+              .bind(String(l.item_code) + '__' + r.branch_id + '__RET', String(l.item_code), r.branch_id, 'RET', Number(l.qty), '').run();
+          }
+        }
+        await audit(env, user, 'returns.write', r.return_no + ' ' + r.invoice_no, true, r.branch_id);
         return json({ ok: true, return_no: r.return_no });
       }
       if (action === 'orders.write') {
