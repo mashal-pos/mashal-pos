@@ -64,16 +64,38 @@
       });
   }
 
+  /* على الموبايل الجدول بيتضغط: بيانات الصرف (مريض/طبيب/روشتة) في خانة واحدة
+     بدل ما الجدول يتعدى الشاشة ويتقطع */
+  function compact() { try { return window.innerWidth <= 480; } catch (e) { return false; } }
+
   function render() {
     var body = $('posNxRepBody');
     if (!body) return;
     if (!rows.length) { body.innerHTML = '<div style="padding:14px;color:#6b7280;font-size:13px;">مفيش أسطر في الفترة دي.</div>'; return; }
     var withBranch = !Number(lastMeta.branch_id);
-    var head = HEAD.slice(); if (withBranch) head.push('الفرع');
-    body.innerHTML = '<div style="overflow:auto;"><table class="tbl" style="width:100%;font-size:12.5px;"><thead><tr>'
-      + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>'
-      + rows.map(function (e) { return '<tr>' + rowCells(e, withBranch).map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('')
-      + '</tbody></table></div>'
+    var html;
+    if (compact()) {
+      html = '<div style="overflow-x:auto;"><table style="width:100%;font-size:11px;table-layout:fixed;border-collapse:collapse;">'
+        + '<thead><tr><th style="width:22%">التاريخ</th><th style="width:20%">الفاتورة</th><th style="width:26%">الصنف</th><th style="width:10%">كمية</th><th style="width:22%">الصرف</th></tr></thead><tbody>'
+        + rows.map(function (e) {
+          return '<tr>'
+            + '<td style="border:1px solid #e3e9f2;padding:4px 3px;">' + esc(String(e.entry_date || '').slice(5)) + '</td>'
+            + '<td style="border:1px solid #e3e9f2;padding:4px 3px;direction:ltr;font-size:10px;">' + esc(e.invoice_no || '') + '</td>'
+            + '<td style="border:1px solid #e3e9f2;padding:4px 3px;">' + esc(e.item_name || '') + '</td>'
+            + '<td style="border:1px solid #e3e9f2;padding:4px 3px;">' + num(e.qty).toFixed(2) + '</td>'
+            + '<td style="border:1px solid #e3e9f2;padding:4px 3px;font-size:10px;line-height:1.5;">'
+              + esc(e.patient_name || '—') + '<br>' + esc(e.doctor_name || '—') + '<br>' + esc(e.rx_no || '—') + '</td>'
+            + '</tr>';
+        }).join('')
+        + '</tbody></table></div>';
+    } else {
+      var head = HEAD.slice(); if (withBranch) head.push('الفرع');
+      html = '<div style="overflow:auto;"><table class="tbl" style="width:100%;font-size:12.5px;"><thead><tr>'
+        + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>'
+        + rows.map(function (e) { return '<tr>' + rowCells(e, withBranch).map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('')
+        + '</tbody></table></div>';
+    }
+    body.innerHTML = html
       + '<div style="margin-top:8px;font-weight:800;font-size:13px;">إجمالي الكمية: ' + num(lastMeta.total_qty).toFixed(2) + ' · عدد الأسطر: ' + rows.length + '</div>';
   }
 
@@ -152,14 +174,15 @@
     if (!scr || document.getElementById(CARD_ID)) return;
     var card = document.createElement('div');
     card.className = 'card'; card.id = CARD_ID;
+    card.style.maxWidth = '100%'; card.style.boxSizing = 'border-box'; card.style.overflowX = 'hidden';
     card.innerHTML = '<div class="card-title">دفتر المخدرات</div>'
-      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">'
-      + '<div><div class="fld-label">من تاريخ</div><input class="fld-input" id="posNxRepFrom" type="date" value="' + today() + '" /></div>'
-      + '<div><div class="fld-label">إلى تاريخ</div><input class="fld-input" id="posNxRepTo" type="date" value="' + today() + '" /></div></div>'
+      + '<div class="pos-nx-dates" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;min-width:0;">'
+      + '<div style="min-width:0;"><div class="fld-label">من تاريخ</div><input class="fld-input" id="posNxRepFrom" type="date" value="' + today() + '" style="width:100%;max-width:100%;box-sizing:border-box;" /></div>'
+      + '<div style="min-width:0;"><div class="fld-label">إلى تاريخ</div><input class="fld-input" id="posNxRepTo" type="date" value="' + today() + '" style="width:100%;max-width:100%;box-sizing:border-box;" /></div></div>'
       + '<div class="fld-label" style="margin-top:6px;">الفرع</div>'
       + '<select class="fld-input" id="posNxRepBranch"><option value="">كل الفروع</option><option value="1">المخزن الرئيسي (1)</option><option value="2">فرع ٢ (2)</option></select>'
       + '<div style="display:flex;gap:8px;margin:8px 0;">'
-      + '<button type="button" class="btn-main" id="posNxRepGo">تحديث</button>'
+      + '<button type="button" class="btn-main" id="posNxRepGo" style="background:#2374B8;color:#fff;">تحديث</button>'
       + '<button type="button" class="btn-main" id="posNxRepPrint" style="background:#091326;">طباعة A4</button>'
       + '<button type="button" class="btn-main" id="posNxRepCsv" style="background:#0B6B47;">تصدير CSV</button></div>'
       + '<div id="posNxRepMsg" style="font-size:12.5px;font-weight:700;margin-bottom:6px;"></div>'

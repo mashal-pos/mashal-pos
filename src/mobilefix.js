@@ -39,6 +39,10 @@
       '#posRepTabs .chip{flex:0 0 auto;}',
       /* هيدر لوحة الأصناف في الكاشير: يتلف بدل ما يتداخل مع الجدول */
       '.items-panel-header{flex-wrap:wrap;row-gap:6px;}',
+      /* كارت دفتر المخدرات: التاريخين عمود واحد على الموبايل */
+      '#posNxRepCard{max-width:100%;box-sizing:border-box;overflow-x:hidden;}',
+      '#posNxRepCard .fld-input{max-width:100%;box-sizing:border-box;}',
+      '#posNxRepBody{overflow-x:auto;}',
       /* الشاشات الصغيرة */
       '@media (max-width:480px){',
       '  .app-header{padding-left:10px;padding-right:10px;}',
@@ -50,6 +54,7 @@
       '  .kpi-grid{grid-template-columns:1fr 1fr;}',
       '  .app-body{padding-left:10px;padding-right:10px;gap:8px;}',
       '  .pos-totals{grid-template-columns:1fr 1fr;}',
+      '  .pos-nx-dates{grid-template-columns:1fr !important;}',
       '  .hero-kpi .val{font-size:23px;}',
       '}',
       '@media (max-width:360px){',
