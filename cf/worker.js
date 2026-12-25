@@ -795,6 +795,36 @@ async function handle(req, env, ctx) {
       });
       return json({ count: out.length, reports: out });
     }
+    /* دفتر المخدرات — تقرير للمدير فقط، بفلترة فترة وفرع */
+    if (path === '/api/narcotics' && req.method === 'GET') {
+      if (user.role !== 'manager') {
+        await audit(env, user, 'narcotics.read', 'مرفوض', false, user.branch);
+        return json({ error: 'تقرير المخدرات للمدير فقط' }, 403);
+      }
+      const from = String(url.searchParams.get('from') || '');
+      const to = String(url.searchParams.get('to') || '');
+      const brSel = Number(url.searchParams.get('branch_id') || 0);
+      let sql = 'SELECT n.*, i.name_ar FROM narcotics n LEFT JOIN items i ON i.item_code = n.item_code WHERE 1=1';
+      const args = [];
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from)) { sql += ' AND date(n.entry_date) >= date(?)'; args.push(from); }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) { sql += ' AND date(n.entry_date) <= date(?)'; args.push(to); }
+      if (brSel === 1 || brSel === 2) { sql += ' AND n.branch_id = ?'; args.push(brSel); }
+      sql += ' ORDER BY n.entry_date, n.created_at';
+      let rows = [];
+      try { rows = (await env.DB.prepare(sql).bind(...args).all()).results || []; } catch (e) { rows = []; }
+      const staffName = {};
+      try { ((await env.DB.prepare('SELECT user_id,name FROM staff').all()).results || []).forEach((x) => { staffName[x.user_id] = x.name; }); } catch (e) {}
+      const entries = rows.map((r) => ({
+        entry_id: r.entry_id, entry_date: String(r.entry_date || '').slice(0, 10), invoice_no: r.invoice_no || '',
+        item_code: r.item_code, item_name: r.name_ar || r.item_code, batch_no: r.batch_no || '', qty: Number(r.qty || 0),
+        patient_name: r.patient_name || '', patient_phone: r.patient_phone || '', doctor_name: r.doctor_name || '',
+        rx_no: r.rx_no || '', branch_id: Number(r.branch_id || 0), user_id: r.user_id || '', cashier: staffName[r.user_id] || r.user_id || ''
+      }));
+      const totalQty = entries.reduce((a, e) => a + Number(e.qty || 0), 0);
+      await audit(env, user, 'narcotics.read', 'من ' + (from || 'البداية') + ' إلى ' + (to || 'النهارده') + ' فرع ' + (brSel || 'الكل') + ' — ' + entries.length + ' سطر', true, brSel || 0);
+      return json({ entries, count: entries.length, total_qty: +totalQty.toFixed(3), from, to, branch_id: brSel });
+    }
+
     if (path === '/api/report-config' && req.method === 'GET') {
       if (user.role !== 'manager') return json({ error: 'للمدير فقط' }, 403);
       const cfg = await reportConfig(env);

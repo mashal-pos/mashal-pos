@@ -63,7 +63,8 @@ MANAGER_EXTRA = ('<script>\n' + rd('src/manager-rules.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/shiftreport.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/purchases.js') + '\n</script>\n'
                  + '<script>\n' + rd('src/pwreset.js') + '\n</script>\n'
-                 + '<script>\n' + rd('src/stocktake.js') + '\n</script>\n')
+                 + '<script>\n' + rd('src/stocktake.js') + '\n</script>\n'
+                 + '<script>\n' + rd('src/narcoticsreport.js') + '\n</script>\n')
 
 
 def strip_scripts(html, dst_html):
