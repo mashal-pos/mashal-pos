@@ -633,6 +633,13 @@
     deleteDoc: deleteDoc,
     op: function (action, payload, opts) {
       var O = window.POSOffline;
+      /* رفع من الطابور: ممنوع يرجع للطابور تاني — لازم يحاول يبعت فعلًا */
+      if (opts && opts.fromQueue) {
+        return DA.op(action, payload).then(function (r) {
+          applyLocal(action, payload);
+          return r;
+        });
+      }
       /* أوفلاين: الطابور المحلي */
       if (StoreApi.offline && O) {
         O.enqueue(action, payload);
@@ -2018,6 +2025,11 @@
       '  .sys-brand-sub { display: block; font-size: 10px !important; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
       '  .sys-controls { flex: 1 1 100%; justify-content: center; flex-wrap: wrap; gap: 6px; }',
       '  .status-pill, .branch-pill { height: auto !important; min-height: 0 !important; padding: 4px 10px !important; font-size: 11px !important; line-height: 1.4; }',
+      '  /* سطر «الصيدلي … الوردية» كان بيركب على أزرار التابات */',
+      '  .tabs-status-row { flex-wrap: wrap !important; align-items: flex-start !important; row-gap: 4px; }',
+      '  .tabs-group { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }',
+      '  .tab-btn { font-size: 11px !important; padding: 5px 8px !important; }',
+      '  .shift-status { flex: 1 1 100%; padding: 2px 0 0 !important; font-size: 11px !important; white-space: normal; line-height: 1.5; }',
       '}'
     ].join('\n');
     document.head.appendChild(st);
@@ -3793,19 +3805,40 @@ window.__FIREBASE_CONFIG__ = {
   var STYLE_ID = 'pos-print-style';
   var BOX_ID = 'posReceiptPrint';
 
+  var PAPER_KEY = 'pos_paper_size';
+  function paper() {
+    try { var v = localStorage.getItem(PAPER_KEY) || '80'; return ['58', '80', 'a4'].indexOf(v) >= 0 ? v : '80'; } catch (e) { return '80'; }
+  }
+  function setPaper(v) {
+    v = String(v);
+    if (['58', '80', 'a4'].indexOf(v) < 0) v = '80';
+    try { localStorage.setItem(PAPER_KEY, v); } catch (e) {}
+    ensureStyle();
+    return v;
+  }
+  /* مقاس الورق: ٥٨ مم و٨٠ مم حراري وA4 */
+  function paperCss() {
+    var p = paper();
+    if (p === '58') return { page: '58mm auto', width: '58mm', font: '10px', margin: '1.5mm' };
+    if (p === 'a4') return { page: 'A4', width: '100%', font: '12px', margin: '10mm' };
+    return { page: '80mm auto', width: '80mm', font: '11.5px', margin: '2mm' };
+  }
   function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    var st = document.createElement('style');
-    st.id = STYLE_ID;
+    var st = document.getElementById(STYLE_ID);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = STYLE_ID;
+      document.head.appendChild(st);
+    }
+    var c = paperCss();
     st.textContent = [
       '@media print {',
       '  body > *:not(#' + BOX_ID + ') { display: none !important; }',
-      '  #' + BOX_ID + ' { display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box; padding: 0; margin: 0; background: #fff; color: #000; overflow: visible !important; }',
+      '  #' + BOX_ID + ' { display: block !important; width: ' + c.width + ' !important; max-width: ' + c.width + ' !important; box-sizing: border-box; padding: 0; margin: 0 auto; background: #fff; font-size: ' + c.font + '; }',
       '  #' + BOX_ID + ' * { color: #000 !important; }',
-      '  @page { margin: 2mm; }',
+      '  @page { size: ' + c.page + '; margin: ' + c.margin + '; }',
       '}'
     ].join('\n');
-    document.head.appendChild(st);
   }
 
   function ensureBox() {
@@ -3941,6 +3974,8 @@ window.__FIREBASE_CONFIG__ = {
   function printZ(data) { printHTML(zHTML(data)); }
 
   window.POSReceipt = {
+    paper: paper,
+    setPaper: setPaper,
     invoiceHTML: invoiceHTML,
     zHTML: zHTML,
     printHTML: printHTML,
@@ -4946,9 +4981,19 @@ window.__FIREBASE_CONFIG__ = {
     if (!window.POSReceipt || !inv) return;
     var html = POSReceipt.invoiceHTML(inv);
     var extra = orderNo ? ('<div style="font-size:11.5px;color:#425B76;margin:6px 0;">طلب توصيل #' + orderNo + ' — الإيصال مطبوع قبل التسليم.</div>') : '';
-    openModal('معاينة الإيصال — 80 مم', extra +
+    openModal('معاينة الإيصال', extra +
       '<div class="receipt-paper">' + html + '</div>' +
+      '<div style="display:flex;gap:6px;justify-content:center;margin:8px 0;">' +
+      [['58', '٥٨ مم'], ['80', '٨٠ مم'], ['a4', 'A4']].map(function (x) {
+        return '<button type="button" class="chip" data-paper="' + x[0] + '" style="' + (POSReceipt.paper() === x[0] ? 'font-weight:900;' : '') + '">' + x[1] + '</button>';
+      }).join('') + '</div>' +
       '<button type="button" class="modal-btn" id="posPrintReceipt">طباعة الإيصال</button>');
+    [].slice.call(document.querySelectorAll('[data-paper]')).forEach(function (b) {
+      b.onclick = function () {
+        POSReceipt.setPaper(b.getAttribute('data-paper'));
+        [].slice.call(document.querySelectorAll('[data-paper]')).forEach(function (x) { x.style.fontWeight = (x === b) ? '900' : ''; });
+      };
+    });
     var btn = document.getElementById('posPrintReceipt');
     if (btn) btn.onclick = function () { POSReceipt.printInvoice(inv); };
   }

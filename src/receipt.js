@@ -9,19 +9,40 @@
   var STYLE_ID = 'pos-print-style';
   var BOX_ID = 'posReceiptPrint';
 
+  var PAPER_KEY = 'pos_paper_size';
+  function paper() {
+    try { var v = localStorage.getItem(PAPER_KEY) || '80'; return ['58', '80', 'a4'].indexOf(v) >= 0 ? v : '80'; } catch (e) { return '80'; }
+  }
+  function setPaper(v) {
+    v = String(v);
+    if (['58', '80', 'a4'].indexOf(v) < 0) v = '80';
+    try { localStorage.setItem(PAPER_KEY, v); } catch (e) {}
+    ensureStyle();
+    return v;
+  }
+  /* مقاس الورق: ٥٨ مم و٨٠ مم حراري وA4 */
+  function paperCss() {
+    var p = paper();
+    if (p === '58') return { page: '58mm auto', width: '58mm', font: '10px', margin: '1.5mm' };
+    if (p === 'a4') return { page: 'A4', width: '100%', font: '12px', margin: '10mm' };
+    return { page: '80mm auto', width: '80mm', font: '11.5px', margin: '2mm' };
+  }
   function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    var st = document.createElement('style');
-    st.id = STYLE_ID;
+    var st = document.getElementById(STYLE_ID);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = STYLE_ID;
+      document.head.appendChild(st);
+    }
+    var c = paperCss();
     st.textContent = [
       '@media print {',
       '  body > *:not(#' + BOX_ID + ') { display: none !important; }',
-      '  #' + BOX_ID + ' { display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box; padding: 0; margin: 0; background: #fff; color: #000; overflow: visible !important; }',
+      '  #' + BOX_ID + ' { display: block !important; width: ' + c.width + ' !important; max-width: ' + c.width + ' !important; box-sizing: border-box; padding: 0; margin: 0 auto; background: #fff; font-size: ' + c.font + '; }',
       '  #' + BOX_ID + ' * { color: #000 !important; }',
-      '  @page { margin: 2mm; }',
+      '  @page { size: ' + c.page + '; margin: ' + c.margin + '; }',
       '}'
     ].join('\n');
-    document.head.appendChild(st);
   }
 
   function ensureBox() {
@@ -157,6 +178,8 @@
   function printZ(data) { printHTML(zHTML(data)); }
 
   window.POSReceipt = {
+    paper: paper,
+    setPaper: setPaper,
     invoiceHTML: invoiceHTML,
     zHTML: zHTML,
     printHTML: printHTML,

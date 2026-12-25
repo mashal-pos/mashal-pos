@@ -459,9 +459,19 @@
     if (!window.POSReceipt || !inv) return;
     var html = POSReceipt.invoiceHTML(inv);
     var extra = orderNo ? ('<div style="font-size:11.5px;color:#425B76;margin:6px 0;">طلب توصيل #' + orderNo + ' — الإيصال مطبوع قبل التسليم.</div>') : '';
-    openModal('معاينة الإيصال — 80 مم', extra +
+    openModal('معاينة الإيصال', extra +
       '<div class="receipt-paper">' + html + '</div>' +
+      '<div style="display:flex;gap:6px;justify-content:center;margin:8px 0;">' +
+      [['58', '٥٨ مم'], ['80', '٨٠ مم'], ['a4', 'A4']].map(function (x) {
+        return '<button type="button" class="chip" data-paper="' + x[0] + '" style="' + (POSReceipt.paper() === x[0] ? 'font-weight:900;' : '') + '">' + x[1] + '</button>';
+      }).join('') + '</div>' +
       '<button type="button" class="modal-btn" id="posPrintReceipt">طباعة الإيصال</button>');
+    [].slice.call(document.querySelectorAll('[data-paper]')).forEach(function (b) {
+      b.onclick = function () {
+        POSReceipt.setPaper(b.getAttribute('data-paper'));
+        [].slice.call(document.querySelectorAll('[data-paper]')).forEach(function (x) { x.style.fontWeight = (x === b) ? '900' : ''; });
+      };
+    });
     var btn = document.getElementById('posPrintReceipt');
     if (btn) btn.onclick = function () { POSReceipt.printInvoice(inv); };
   }

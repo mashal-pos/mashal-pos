@@ -633,6 +633,13 @@
     deleteDoc: deleteDoc,
     op: function (action, payload, opts) {
       var O = window.POSOffline;
+      /* رفع من الطابور: ممنوع يرجع للطابور تاني — لازم يحاول يبعت فعلًا */
+      if (opts && opts.fromQueue) {
+        return DA.op(action, payload).then(function (r) {
+          applyLocal(action, payload);
+          return r;
+        });
+      }
       /* أوفلاين: الطابور المحلي */
       if (StoreApi.offline && O) {
         O.enqueue(action, payload);

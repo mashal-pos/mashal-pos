@@ -890,7 +890,9 @@ async function handle(req, env, ctx) {
         /* السيرفر بيقدّم عدّاد الفواتير بنفسه عشان مفيش رقم يتكرر */
         const mm = /^F-(\d+)$/.exec(String(i.invoice_no || ''));
         let nextSeq = null;
-        if (mm) {
+        /* أرقام الأوفلاين (F-9…) نطاق محجوز — ممنوع تقفّز عدّاد السيرفر */
+        const isOfflineNo = /^F-9\d{7}$/.test(String(i.invoice_no || ''));
+        if (mm && !isOfflineNo) {
           const n = parseInt(mm[1], 10);
           const cur = await db.prepare("SELECT v FROM meta WHERE k = 'next_inv_seq'").first();
           const cv = cur ? parseInt(cur.v, 10) : 0;

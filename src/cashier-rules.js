@@ -21,6 +21,11 @@
       '  .sys-brand-sub { display: block; font-size: 10px !important; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
       '  .sys-controls { flex: 1 1 100%; justify-content: center; flex-wrap: wrap; gap: 6px; }',
       '  .status-pill, .branch-pill { height: auto !important; min-height: 0 !important; padding: 4px 10px !important; font-size: 11px !important; line-height: 1.4; }',
+      '  /* سطر «الصيدلي … الوردية» كان بيركب على أزرار التابات */',
+      '  .tabs-status-row { flex-wrap: wrap !important; align-items: flex-start !important; row-gap: 4px; }',
+      '  .tabs-group { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }',
+      '  .tab-btn { font-size: 11px !important; padding: 5px 8px !important; }',
+      '  .shift-status { flex: 1 1 100%; padding: 2px 0 0 !important; font-size: 11px !important; white-space: normal; line-height: 1.5; }',
       '}'
     ].join('\n');
     document.head.appendChild(st);
