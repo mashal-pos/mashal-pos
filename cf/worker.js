@@ -16,7 +16,7 @@ const corsFor = (req, env) => {
     'Vary': 'Origin'
   };
 };
-const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8' } });
+const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store, max-age=0' } });
 
 /* ---------- تشفير كلمات السر ---------- */
 async function hashPass(pass, saltHex) {

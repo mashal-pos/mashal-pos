@@ -2903,7 +2903,15 @@
   function num(v) { var n = Number(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : 0; }
   function money(v) { return num(v).toFixed(2); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
-  function today() { return new Date().toISOString().slice(0, 10); }
+  /* تاريخ النهارده بتوقيت القاهرة — toISOString بياخد UTC فبعد منتصف الليل بيرجع اليوم اللي فات */
+  function today() {
+    try {
+      var d = new Date();
+      var c = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(c)) return c;
+    } catch (e) {}
+    return new Date().toISOString().slice(0, 10);
+  }
   function base() { return window.__API_BASE__ || ''; }
   function token() { try { return localStorage.getItem('mashal_api_token') || ''; } catch (e) { return ''; } }
   function branchName(b) { return Number(b) === 2 ? 'فرع ٢ (2)' : Number(b) === 1 ? 'المخزن الرئيسي (1)' : 'كل الفروع'; }
@@ -2934,8 +2942,8 @@
       return;
     }
     if (msg) { msg.style.color = '#4b5563'; msg.textContent = 'بيحمّل...'; }
-    var q = '/api/narcotics?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to) + '&branch_id=' + (br || 0);
-    fetch(base() + q, { headers: { authorization: 'Bearer ' + token() } })
+    var q = '/api/narcotics?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to) + '&branch_id=' + (br || 0) + '&_=' + Date.now();
+    fetch(base() + q, { cache: 'no-store', headers: { authorization: 'Bearer ' + token() } })
       .then(function (r) { return r.text().then(function (t) { var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {} if (!r.ok) { var er = new Error((j && j.error) || ('HTTP ' + r.status)); er.status = r.status; throw er; } return j || {}; }); })
       .then(function (j) {
         rows = Array.isArray(j.entries) ? j.entries : [];
