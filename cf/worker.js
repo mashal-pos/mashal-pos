@@ -63,6 +63,9 @@ const RULES = {
   'export': ['manager'],
   'orders.write': ['manager', 'pharmacist', 'cashier'],
   'stock.write': ['manager', 'storekeeper'],
+  'suppliers.write': ['manager', 'storekeeper'],
+  'purchases.write': ['manager', 'storekeeper'],
+  'purchases.return': ['manager', 'storekeeper'],
   'shifts.write': ['manager', 'cashier'],
   'notifications.write': ['manager', 'cashier', 'pharmacist', 'storekeeper'],
   'meta.write': ['manager'],
@@ -589,6 +592,66 @@ async function retryPendingEmails(env) {
   return n;
 }
 
+let PURCHASE_TABLES_READY = false;
+async function ensurePurchaseTables(env) {
+  if (PURCHASE_TABLES_READY) return true;
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS suppliers (supplier_id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, address TEXT, notes TEXT, balance REAL DEFAULT 0, created_at TEXT, updated_at TEXT)').run();
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS purchases (purchase_id TEXT PRIMARY KEY, supplier_id TEXT, supplier_invoice_no TEXT, invoice_date TEXT, branch_id INTEGER, user_id TEXT, subtotal REAL, discount REAL, total REAL, lines_json TEXT, on_credit INTEGER DEFAULT 0, created_at TEXT)').run();
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS purchase_returns (return_id TEXT PRIMARY KEY, purchase_id TEXT, supplier_id TEXT, branch_id INTEGER, user_id TEXT, total REAL, lines_json TEXT, reason TEXT, created_at TEXT)').run();
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(invoice_date)').run();
+    try { await env.DB.prepare('ALTER TABLE stock ADD COLUMN cost_price REAL DEFAULT 0').run(); } catch (e) {}
+  } catch (e) {}
+  PURCHASE_TABLES_READY = true;
+  return true;
+}
+
+/* تثبيت صف المخزون — يستخدمه الاستلام وفاتورة الشراء ومرتجع المورد (نفس قواعد الدمج) */
+async function writeStock(db, user, st) {
+        if (!st.item_code) return { status: 400, body: { error: 'محتاج كود الصنف' } };
+        const br = user.role === 'manager' ? (st.branch_id || user.branch) : user.branch;
+        const now = new Date().toISOString();
+        const code = String(st.item_code);
+        const batchIn = String(st.batch_no == null ? '' : st.batch_no).trim();
+        const expIn = String(st.expiry_date == null ? '' : st.expiry_date).trim();
+        let id = st.id ? String(st.id) : '';
+        let cur = id ? await db.prepare('SELECT * FROM stock WHERE id = ?').bind(id).first() : null;
+        if (!cur) {
+          if (batchIn) {
+            const same = await db.prepare('SELECT * FROM stock WHERE item_code = ? AND branch_id = ? AND lower(trim(batch_no)) = lower(?)')
+              .bind(code, br, batchIn).first();
+            if (same) { cur = same; id = same.id; }
+            else id = code + '__' + br + '__' + batchIn;
+          } else {
+            const rows = ((await db.prepare('SELECT * FROM stock WHERE item_code = ? AND branch_id = ?').bind(code, br).all()) || {}).results || [];
+            let target = null;
+            if (rows.length === 1) target = rows[0];
+            else if (expIn) target = rows.filter(function (r) { return String(r.expiry_date || '').slice(0, 10) === expIn.slice(0, 10); })[0] || null;
+            if (target) { cur = target; id = target.id; }
+            else if (rows.length === 0) {
+              if (!expIn) return { status: 400, body: { error: 'محتاج رقم التشغيلة (batch_no) أو تاريخ انتهاء للدفعة الجديدة' } };
+              id = code + '__' + br + '__' + ('EXP-' + expIn.slice(0, 10));
+            } else {
+              return { status: 400, body: { error: 'الصنف ده ليه أكتر من تشغيلة — لازم تحدد رقم التشغيلة' } };
+            }
+          }
+        }
+        const beforeQty = cur ? Number(cur.qty) : null;
+        let qty = cur ? Number(cur.qty) : 0;
+        if (st.set_qty !== undefined && st.set_qty !== null && st.set_qty !== '') qty = Number(st.set_qty);
+        else if (st.delta !== undefined && st.delta !== null && st.delta !== '') qty = qty + Number(st.delta);
+        else if (st.qty !== undefined && st.qty !== null && st.qty !== '') qty = Number(st.qty);
+        const shelf = st.shelf !== undefined ? st.shelf : (cur ? cur.shelf : '');
+        const drawer = st.drawer !== undefined ? st.drawer : (cur ? cur.drawer : '');
+        let expiry = st.expiry_date !== undefined ? st.expiry_date : (cur ? cur.expiry_date : '');
+        if ((expiry === null || expiry === '' || expiry === undefined) && expIn) expiry = expIn;
+        const batchOut = cur && cur.batch_no ? cur.batch_no : batchIn;
+        const costIn = (st.cost_price === undefined || st.cost_price === null || st.cost_price === '') ? null : Number(st.cost_price);
+        await db.prepare('INSERT INTO stock (id,item_code,branch_id,batch_no,qty,reserved,expiry_date,shelf,drawer,updated_at,cost_price) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET qty=excluded.qty, shelf=excluded.shelf, drawer=excluded.drawer, expiry_date=excluded.expiry_date, batch_no=excluded.batch_no, updated_at=excluded.updated_at, cost_price=CASE WHEN excluded.cost_price IS NULL THEN stock.cost_price ELSE excluded.cost_price END')
+          .bind(id, code, br, batchOut, qty, cur ? cur.reserved : 0, expiry, shelf, drawer, now, costIn).run();
+        return { status: 200, body: { ok: true, id: id, item_code: code, branch_id: br, batch_no: batchOut, qty: qty, before: beforeQty, merged: !!cur, shelf: shelf, drawer: drawer, cost_price: costIn === null ? (cur && cur.cost_price != null ? Number(cur.cost_price) : 0) : costIn } };
+}
+
 async function handle(req, env, ctx) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
@@ -739,6 +802,14 @@ async function handle(req, env, ctx) {
       };
       if (user.role === 'manager') {
         data.staff = await q('SELECT user_id,name,username,role,branch_id,active FROM staff');
+      }
+      if (['manager', 'storekeeper', 'accountant'].indexOf(user.role) >= 0) {
+        await ensurePurchaseTables(env);
+        data.suppliers = await q('SELECT * FROM suppliers ORDER BY name');
+        data.purchases = branch ? await q('SELECT * FROM purchases WHERE branch_id = ? ORDER BY created_at DESC LIMIT 500', branch)
+                                : await q('SELECT * FROM purchases ORDER BY created_at DESC LIMIT 500');
+        data.purchase_returns = branch ? await q('SELECT * FROM purchase_returns WHERE branch_id = ? ORDER BY created_at DESC LIMIT 200', branch)
+                                       : await q('SELECT * FROM purchase_returns ORDER BY created_at DESC LIMIT 200');
       }
       if (allowed(user.role, 'prescriptions.read')) {
         data.prescriptions = branch
@@ -923,50 +994,87 @@ async function handle(req, env, ctx) {
           .bind(d.reason || '', user.sub, now, now, d.id).run();
         return json({ ok: true, id: d.id });
       }
-      if (action === 'stock.write') {
-        const st = body.stock || {};
-        if (!st.item_code) return json({ error: 'محتاج كود الصنف' }, 400);
-        const br = user.role === 'manager' ? (st.branch_id || user.branch) : user.branch;
-        const now = new Date().toISOString();
-        const code = String(st.item_code);
-        const batchIn = String(st.batch_no == null ? '' : st.batch_no).trim();
-        const expIn = String(st.expiry_date == null ? '' : st.expiry_date).trim();
-        let id = st.id ? String(st.id) : '';
-        let cur = id ? await db.prepare('SELECT * FROM stock WHERE id = ?').bind(id).first() : null;
-        /* ممنوع صف مخزون من غير تشغيلة: لازم ندمج مع تشغيلة موجودة أو نطلب رقم تشغيلة */
-        if (!cur) {
-          if (batchIn) {
-            const same = await db.prepare('SELECT * FROM stock WHERE item_code = ? AND branch_id = ? AND lower(trim(batch_no)) = lower(?)')
-              .bind(code, br, batchIn).first();
-            if (same) { cur = same; id = same.id; }
-            else id = code + '__' + br + '__' + batchIn;
-          } else {
-            const rows = ((await db.prepare('SELECT * FROM stock WHERE item_code = ? AND branch_id = ?').bind(code, br).all()) || {}).results || [];
-            let target = null;
-            if (rows.length === 1) target = rows[0];
-            else if (expIn) target = rows.filter(function (r) { return String(r.expiry_date || '').slice(0, 10) === expIn.slice(0, 10); })[0] || null;
-            if (target) { cur = target; id = target.id; }
-            else if (rows.length === 0) {
-              if (!expIn) return json({ error: 'محتاج رقم التشغيلة (batch_no) أو تاريخ انتهاء للدفعة الجديدة' }, 400);
-              id = code + '__' + br + '__' + ('EXP-' + expIn.slice(0, 10));
-            } else {
-              return json({ error: 'الصنف ده ليه أكتر من تشغيلة — لازم تحدد رقم التشغيلة' }, 400);
-            }
-          }
+      if (action === 'suppliers.write') {
+        await ensurePurchaseTables(env);
+        const sp = body.supplier || {};
+        const name = String(sp.name || '').trim();
+        if (!name) return json({ error: 'اسم المورد مطلوب' }, 400);
+        const sid = String(sp.supplier_id || ('S-' + Date.now().toString(36).toUpperCase()));
+        const cur = await db.prepare('SELECT * FROM suppliers WHERE supplier_id = ?').bind(sid).first();
+        const now2 = new Date().toISOString();
+        await db.prepare('INSERT INTO suppliers (supplier_id,name,phone,address,notes,balance,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(supplier_id) DO UPDATE SET name=excluded.name, phone=excluded.phone, address=excluded.address, notes=excluded.notes, balance=excluded.balance, updated_at=excluded.updated_at')
+          .bind(sid, name, String(sp.phone || ''), String(sp.address || ''), String(sp.notes || ''), Number(sp.balance || 0), cur ? cur.created_at : now2, now2).run();
+        await audit(env, user, 'suppliers.write', name, true, user.branch);
+        return json({ ok: true, supplier_id: sid });
+      }
+
+      if (action === 'purchases.write') {
+        await ensurePurchaseTables(env);
+        const p = body.purchase || {};
+        const lines = Array.isArray(p.lines) ? p.lines : [];
+        if (!p.supplier_id) return json({ error: 'اختر المورد' }, 400);
+        if (!lines.length) return json({ error: 'الفاتورة فاضية' }, 400);
+        for (const l of lines) {
+          if (!l.item_code) return json({ error: 'فيه سطر من غير صنف' }, 400);
+          if (!(Number(l.qty) > 0)) return json({ error: 'الكمية لازم تكون أكبر من صفر' }, 400);
+          if (!String(l.batch_no || '').trim()) return json({ error: 'رقم التشغيلة مطلوب لكل سطر' }, 400);
+          if (!String(l.expiry_date || '').trim()) return json({ error: 'تاريخ الانتهاء مطلوب لكل سطر' }, 400);
+          if (!(Number(l.cost_price) >= 0) || String(l.cost_price) === '') return json({ error: 'سعر الشراء مطلوب لكل سطر' }, 400);
         }
-        let qty = cur ? Number(cur.qty) : 0;
-        if (st.set_qty !== undefined && st.set_qty !== null && st.set_qty !== '') qty = Number(st.set_qty);
-        else if (st.delta !== undefined && st.delta !== null && st.delta !== '') qty = qty + Number(st.delta);
-        else if (st.qty !== undefined && st.qty !== null && st.qty !== '') qty = Number(st.qty);
-        const shelf = st.shelf !== undefined ? st.shelf : (cur ? cur.shelf : '');
-        const drawer = st.drawer !== undefined ? st.drawer : (cur ? cur.drawer : '');
-        let expiry = st.expiry_date !== undefined ? st.expiry_date : (cur ? cur.expiry_date : '');
-        /* لو الصف القديم بلا صلاحية والجديد فيه صلاحية: نكمّلها (كانت بتفضل NULL) */
-        if ((expiry === null || expiry === '' || expiry === undefined) && expIn) expiry = expIn;
-        const batchOut = cur && cur.batch_no ? cur.batch_no : batchIn;
-        await db.prepare('INSERT INTO stock (id,item_code,branch_id,batch_no,qty,reserved,expiry_date,shelf,drawer,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET qty=excluded.qty, shelf=excluded.shelf, drawer=excluded.drawer, expiry_date=excluded.expiry_date, batch_no=excluded.batch_no, updated_at=excluded.updated_at')
-          .bind(id, code, br, batchOut, qty, cur ? cur.reserved : 0, expiry, shelf, drawer, now).run();
-        return json({ ok: true, id: id, item_code: code, branch_id: br, batch_no: batchOut, qty: qty, before: cur ? cur.qty : null, merged: !!cur, shelf: shelf, drawer: drawer });
+        const pid = String(p.purchase_id || ('P-' + Date.now().toString(36).toUpperCase()));
+        const dup = await db.prepare('SELECT * FROM purchases WHERE purchase_id = ?').bind(pid).first();
+        if (dup) return json({ ok: true, purchase_id: pid, duplicate: true, total: Number(dup.total) || 0 });
+        const br = user.role === 'manager' ? (p.branch_id || user.branch) : user.branch;
+        const subtotal = +lines.reduce((a, l) => a + Number(l.qty) * Number(l.cost_price), 0).toFixed(2);
+        const discount = +Math.max(0, Number(p.discount) || 0).toFixed(2);
+        const total = +Math.max(0, subtotal - discount).toFixed(2);
+        for (const l of lines) {
+          const st = await writeStock(db, user, { item_code: l.item_code, branch_id: br, batch_no: l.batch_no, expiry_date: l.expiry_date, delta: Number(l.qty), cost_price: Number(l.cost_price) });
+          if (st.status !== 200) return json(st.body, st.status);
+        }
+        const stamp = new Date().toISOString();
+        await db.prepare('INSERT INTO purchases (purchase_id,supplier_id,supplier_invoice_no,invoice_date,branch_id,user_id,subtotal,discount,total,lines_json,on_credit,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+          .bind(pid, String(p.supplier_id), String(p.supplier_invoice_no || ''), String(p.invoice_date || stamp.slice(0, 10)), br, user.sub, subtotal, discount, total, JSON.stringify(lines), p.on_credit ? 1 : 0, stamp).run();
+        if (p.on_credit) await db.prepare('UPDATE suppliers SET balance = COALESCE(balance,0) + ? WHERE supplier_id = ?').bind(total, String(p.supplier_id)).run();
+        await audit(env, user, 'purchases.write', pid + ' ' + total, true, br);
+        return json({ ok: true, purchase_id: pid, subtotal: subtotal, discount: discount, total: total });
+      }
+
+      if (action === 'purchases.return') {
+        await ensurePurchaseTables(env);
+        const r = body.ret || {};
+        const lines = Array.isArray(r.lines) ? r.lines : [];
+        if (!lines.length) return json({ error: 'مفيش أصناف في المرتجع' }, 400);
+        const rid = String(r.return_id || ('PR-' + Date.now().toString(36).toUpperCase()));
+        const dup = await db.prepare('SELECT * FROM purchase_returns WHERE return_id = ?').bind(rid).first();
+        if (dup) return json({ ok: true, return_id: rid, duplicate: true, total: Number(dup.total) || 0 });
+        const br = user.role === 'manager' ? (r.branch_id || user.branch) : user.branch;
+        for (const l of lines) {
+          if (!l.item_code) return json({ error: 'فيه سطر من غير صنف' }, 400);
+          if (!(Number(l.qty) > 0)) return json({ error: 'الكمية لازم تكون أكبر من صفر' }, 400);
+          if (!String(l.batch_no || '').trim()) return json({ error: 'رقم التشغيلة مطلوب لكل سطر' }, 400);
+          const sid = String(l.item_code) + '__' + br + '__' + String(l.batch_no).trim();
+          const row = await db.prepare('SELECT * FROM stock WHERE id = ?').bind(sid).first();
+          if (!row) return json({ error: 'التشغيلة مش موجودة في المخزون: ' + l.batch_no }, 400);
+          if (Number(row.qty) < Number(l.qty)) return json({ error: 'الكمية في التشغيلة ' + l.batch_no + ' أقل من المرتجع' }, 400);
+        }
+        let total = 0;
+        for (const l of lines) {
+          const st = await writeStock(db, user, { item_code: l.item_code, branch_id: br, batch_no: l.batch_no, delta: -Number(l.qty) });
+          if (st.status !== 200) return json(st.body, st.status);
+          total += Number(l.qty) * Number(l.cost_price || 0);
+        }
+        total = +total.toFixed(2);
+        await db.prepare('INSERT INTO purchase_returns (return_id,purchase_id,supplier_id,branch_id,user_id,total,lines_json,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+          .bind(rid, String(r.purchase_id || ''), String(r.supplier_id || ''), br, user.sub, total, JSON.stringify(lines), String(r.reason || ''), new Date().toISOString()).run();
+        if (r.on_credit && r.supplier_id) await db.prepare('UPDATE suppliers SET balance = COALESCE(balance,0) - ? WHERE supplier_id = ?').bind(total, String(r.supplier_id)).run();
+        await audit(env, user, 'purchases.return', rid + ' ' + total, true, br);
+        return json({ ok: true, return_id: rid, total: total });
+      }
+
+      if (action === 'stock.write') {
+        const r = await writeStock(db, user, body.stock || {});
+        return json(r.body, r.status);
       }
       if (action === 'shifts.write') {
         const sh = body.shift || {};

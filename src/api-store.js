@@ -5,8 +5,8 @@
 (function () {
   'use strict';
   if (window.__DATA_MODE__ !== 'api') return;
-  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'customers', 'meta'];
-  var view = { items: [], stock: [], invoices: [], orders: [], prescriptions: [], returns: [], deficits: [], notifications: [], shifts: [], staff: [], customers: [], meta: {} };
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'customers', 'suppliers', 'purchases', 'purchase_returns', 'meta'];
+  var view = { items: [], stock: [], invoices: [], orders: [], prescriptions: [], returns: [], deficits: [], notifications: [], shifts: [], staff: [], customers: [], suppliers: [], purchases: [], purchase_returns: [], meta: {} };
   var listeners = [], readyResolve, ready = new Promise(function (r) { readyResolve = r; });
   var pending = [];   // عمليات مش مدعومة على السيرفر بعد
 
@@ -144,6 +144,8 @@
     if (coll === 'returns') return op('returns.write', { ret: doc });
     if (coll === 'staff') return op('staff.write', { staff: doc });
     if (coll === 'customers') return op('customers.write', { customer: doc });
+    if (coll === 'suppliers') return op('suppliers.write', { supplier: doc });
+    if (coll === 'purchases') return op('purchases.write', { purchase: doc });
     /* النواقص بيسجلها السيرفر جوه invoices.write — ممنوع أي كتابة نقص من الشاشة */
     /* الوصفات: الوركر مفيهوش prescriptions.write — الصورة بتروح مع الطلب نفسه
        (orders.write ومعاه body.rx) عشان مايحصلش استبدال لسطر الطلب بمحتوى فاضي */

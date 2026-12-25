@@ -7,7 +7,7 @@
   var BASE = window.__API_BASE__ || '';
   var TOKEN_KEY = 'mashal_api_token';
   var USER_KEY = 'mashal_api_user';
-  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'customers', 'meta'];
+  var COLLS = ['items', 'stock', 'invoices', 'orders', 'prescriptions', 'returns', 'deficits', 'notifications', 'shifts', 'staff', 'customers', 'suppliers', 'purchases', 'purchase_returns', 'meta'];
 
   /* العمليات المدعومة على السيرفر (الـWorker) */
   var CAPS = {
@@ -15,7 +15,8 @@
     'invoices.write': true, 'invoices.delete': true,
     'orders.write': true, 'returns.write': true,
     'staff.write': true, 'deficits.settle': true,
-    'stock.write': true, 'notifications.write': true, 'shifts.write': true, 'meta.write': true
+    'stock.write': true, 'notifications.write': true, 'shifts.write': true, 'meta.write': true,
+    'suppliers.write': true, 'purchases.write': true, 'purchases.return': true
   };
 
   function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }

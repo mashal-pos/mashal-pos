@@ -16,6 +16,7 @@ CREATE TABLE stock (
   item_code TEXT NOT NULL, branch_id INTEGER NOT NULL, batch_no TEXT,
   qty REAL DEFAULT 0, reserved REAL DEFAULT 0, expiry_date TEXT,
   shelf TEXT, drawer TEXT,        -- موقع الصنف: رف/درج
+  cost_price REAL DEFAULT 0,      -- سعر شراء التشغيلة (بيتسجل من فاتورة الشراء)
   updated_at TEXT
 );
 CREATE INDEX idx_stock_item ON stock(item_code, branch_id);
@@ -99,3 +100,20 @@ CREATE TABLE IF NOT EXISTS shift_reports (
   email_to TEXT, email_sent_at TEXT, email_error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sr_created ON shift_reports(created_at);
+
+-- ============ المشتريات والموردين ============
+CREATE TABLE IF NOT EXISTS suppliers (
+  supplier_id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, address TEXT,
+  notes TEXT, balance REAL DEFAULT 0, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS purchases (
+  purchase_id TEXT PRIMARY KEY, supplier_id TEXT, supplier_invoice_no TEXT,
+  invoice_date TEXT, branch_id INTEGER, user_id TEXT,
+  subtotal REAL, discount REAL, total REAL, lines_json TEXT,
+  on_credit INTEGER DEFAULT 0, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(invoice_date);
+CREATE TABLE IF NOT EXISTS purchase_returns (
+  return_id TEXT PRIMARY KEY, purchase_id TEXT, supplier_id TEXT, branch_id INTEGER,
+  user_id TEXT, total REAL, lines_json TEXT, reason TEXT, created_at TEXT
+);
